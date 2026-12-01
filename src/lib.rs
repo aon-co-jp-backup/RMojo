@@ -2998,7 +2998,7 @@ pub fn set_copy_mode(on: bool) {
     COPY_MODE.store(on, AOrd::Relaxed);
 }
 
-/// Plain values crossing the embedding boundary (the `mfastapi.handler.v1` scalar subset).
+/// Plain values crossing the embedding boundary (the `rfastapi.handler.v1` scalar subset).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Int(i64),
