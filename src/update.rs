@@ -126,7 +126,7 @@ pub fn parse_sha256_file(text: &str) -> Option<String> {
     (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).then_some(h)
 }
 
-// ---------- リリースJSON(RS-JSON方針の対象外: 自分のGitHub応答を文字列として最小限に読む) ----------
+// ---------- リリースJSON(RJSON方針の対象外: 自分のGitHub応答を文字列として最小限に読む) ----------
 
 /// GitHub の `releases/latest` 応答から (tag_name, [(asset名, ダウンロードURL)]) を取り出す。
 pub fn parse_release(json: &str) -> Option<(String, Vec<(String, String)>)> {
