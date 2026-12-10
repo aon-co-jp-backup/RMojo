@@ -61,7 +61,10 @@ class Refuses(unittest.TestCase):
         self.bad(cls + "def f(p: P):\n    p = P(2)\n")                      # rebinding a parameter
         self.bad(cls + "def f(a: P, b: P):\n    a.x = b.x\np = P(1)\nf(p, p)\n")  # one object twice
         self.bad(cls + "def f(p: P):\n    p.x = 2\nf(P(1))\n")               # a temporary into a mut parameter
-        self.bad(cls + "class Q:\n    def __init__(self, p: P):\n        self.y = 1\n")  # objects into methods
+        # objects into methods: read-only borrows only
+        self.assertIn("def __init__(out self, p: P)", py2mojo.convert(cls + "class Q:\n    def __init__(self, p: P):\n        self.y = p.x\n"))
+        for body in ("        self.p = p\n", "        p.x = 2\n        self.y = 1\n", "        q = p\n        self.y = 1\n"):
+            self.bad(cls + "class Q:\n    def __init__(self, p: P):\n" + body)
         # object fields: only a fresh instance made in __init__, never the class itself or a shared object
         out = py2mojo.convert(cls + "class Q:\n    def __init__(self):\n        self.p = P(1)\n    def bump(self):\n"
                               "        self.p.x += 1\nq = Q()\nq.bump()\nprint(q.p.x)\n")

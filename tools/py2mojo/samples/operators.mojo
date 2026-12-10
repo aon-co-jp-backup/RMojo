@@ -46,6 +46,19 @@ struct Vec:
         return (String("(") + String(self.x) + String(", ") + String(self.y) + String(")"))
 
 
+struct Wallet:
+    var total: Money
+    var count: Int
+
+    def __init__(out self) raises:
+        self.total = Money(0)
+        self.count = 0
+
+    def take(mut self, m: Money) raises:
+        self.total = self.total.__add__(m)
+        self.count += 1
+
+
 def main() raises:
     var a = Money(1050)
     var b = Money(275)
@@ -62,3 +75,15 @@ def main() raises:
     print(w.__str__(), (u.__gt__(v)), (v.__gt__(u)), (v.__gt__(u)))
     if ((u.__gt__(v)) and (not (v.__gt__(u)))):
         print(String("u wins"))
+    var w2 = Wallet()
+    w2.take(Money(150))
+    w2.take(Money(275))
+    print(w2.total.__str__(), w2.count)
+    var acc = Money(1)
+    for q in List[Int]([2, 3]):
+        acc = acc.__add__(Money(q))
+    acc = acc.__sub__(Money(1))
+    var pos = Vec(Float64(0.0), Float64(0.0))
+    pos = pos.__add__(Vec(Float64(1.5), (-Float64(2.0))))
+    pos = pos.__mul__(Vec(Float64(2.0), Float64(2.0)))
+    print(acc.__str__(), pos.__str__())

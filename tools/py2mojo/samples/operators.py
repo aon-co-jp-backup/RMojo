@@ -54,3 +54,27 @@ w = u + v * u
 print(w, u > v, u < v, v > u)
 if u > v and not (v > u):
     print("u wins")
+
+
+class Wallet:
+    def __init__(self):
+        self.total = Money(0)
+        self.count = 0
+
+    def take(self, m: Money):
+        self.total += m
+        self.count += 1
+
+
+w2 = Wallet()
+w2.take(Money(150))
+w2.take(Money(275))
+print(w2.total, w2.count)
+acc = Money(1)
+for q in [2, 3]:
+    acc += Money(q)
+acc -= Money(1)
+pos = Vec(0.0, 0.0)
+pos += Vec(1.5, -2.0)
+pos *= Vec(2.0, 2.0)
+print(acc, pos)

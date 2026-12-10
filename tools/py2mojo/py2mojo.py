@@ -688,6 +688,14 @@ class Conv:
             return
         if isinstance(s, ast.AugAssign) and type(s.op) in BINOPS:
             tgt, tt = self.expr(s.target, env)
+            if tt.startswith("cls:"):
+                # without __iadd__ (refused), Python's `a += b` is `a = a.__add__(b)`: it rebinds to the new object
+                dn = ARITH_OPS.get(type(s.op))
+                v, tv = self.expr(s.value, env)
+                if tv != tt or dn not in self.classes[tt[4:]]["methods"]:
+                    raise Unsupported("augassign on objects %s" % ast.unparse(s))
+                self.emit(ind, "%s = %s.%s(%s)" % (tgt, tgt, dn, v))
+                return
             v, tv = coerce(*self.expr(s.value, env), tt)
             if tt != tv:
                 raise Unsupported("augassign types")
@@ -895,8 +903,21 @@ def collect_classes(tree, conv):
             pts = [ann_type(x.annotation) if x.annotation else None for x in m.args.args[1:]]
             if None in pts:
                 raise Unsupported("unannotated parameter in %s.%s" % (name, mn))
-            if any(t.startswith("cls:") for t in pts) and mn not in CMP_DUNDERS and mn not in ARITH_DUNDERS:
-                raise Unsupported("object parameter in method %s.%s" % (name, mn))
+            for x, t in zip(m.args.args[1:], pts):
+                if not t.startswith("cls:"):
+                    continue
+                # an object argument of a method is a read-only borrow (Mojo's default): refuse anything that
+                # changes it, rebinds it or lets it escape (Python would share the caller's object)
+                if mutates_name(conv, m.body, x.arg, t[4:]) or any(
+                        (isinstance(r, ast.Return) and isinstance(r.value, ast.Name) and r.value.id == x.arg)
+                        or (isinstance(r, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and any(
+                            isinstance(v, ast.Name) and v.id == x.arg
+                            for v in (([] if isinstance(r, ast.AugAssign) else [r.value])
+                                      + (r.targets if isinstance(r, ast.Assign) else [r.target]))))
+                        or (isinstance(r, ast.Call) and isinstance(r.func, ast.Attribute) and r.func.attr == "append"
+                            and any(isinstance(a_, ast.Name) and a_.id == x.arg for a_ in r.args))
+                        for r in ast.walk(m)):
+                    raise Unsupported("object parameter %s of %s.%s is changed, stored or returned" % (x.arg, name, mn))
             sig[mn] = (pts, ann_type(m.returns) if m.returns else None)
         conv.classes[name] = {"fields": {}, "init": sig["__init__"][0], "methods": {}, "node": s, "defs": methods}
         conv.classes[name]["sig"] = sig
