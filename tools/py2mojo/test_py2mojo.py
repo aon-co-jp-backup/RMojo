@@ -31,8 +31,15 @@ class Refuses(unittest.TestCase):
 
     def test_float_print_of_list_class(self):
         self.bad("print(1.5)\n")
-        self.bad("print([1, 2])\n")
+        self.bad("print([[1], [2]])\n")
         self.bad("class A:\n    pass\n")
+
+    def test_exception_rules(self):
+        # typed handlers would catch everything in Mojo (one Error type) -> refused
+        self.bad("try:\n    print(1)\nexcept ValueError:\n    print(2)\n")
+        # an exception object is not a str in Python
+        self.bad("try:\n    print(1)\nexcept Exception as e:\n    print('x' + e)\n")
+        self.bad("try:\n    print(1)\nexcept Exception:\n    print(2)\nfinally:\n    print(3)\n")
 
     def test_unannotated_param(self):
         self.bad("def f(x):\n    return x\n")

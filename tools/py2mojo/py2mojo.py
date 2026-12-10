@@ -22,6 +22,31 @@ class Unsupported(Exception):
     pass
 
 
+# exceptions a converted program may raise; the message (str(e)) is kept, the class is not
+RAISABLE = {"Exception", "ValueError", "RuntimeError", "KeyError"}
+
+HELPERS = {
+    "_repr_li": '''def _repr_li(xs: List[Int]) -> String:
+    var out = String("[")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ", "
+        out += String(xs[i])
+    return out + "]"''',
+    # Python repr of a str: single quotes unless the text has ' and no "
+    "_repr_ls": '''def _repr_ls(xs: List[String]) -> String:
+    var out = String("[")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ", "
+        var q = String("'")
+        if "'" in xs[i] and not ("\\"" in xs[i]):
+            q = String("\\"")
+        out += q + xs[i] + q
+    return out + "]"''',
+}
+
+
 SCALAR = {"int": "Int", "str": "String", "bool": "Bool"}
 
 
@@ -77,6 +102,7 @@ class Conv:
         self.lines = []
         self.pending_dict = None
         self.ret = None
+        self.need = set()  # runtime helpers used (see HELPERS)
 
     # ---- expressions: return (mojo text, python type) ----
     def expr(self, n, env, want=None):
@@ -176,7 +202,7 @@ class Conv:
         return "__DICT_LITERAL__"
 
     def to_str(self, text, t):
-        if t == "str":
+        if t in ("str", "exc"):
             return text
         if t in ("int", "bool"):
             return "String(%s)" % text
@@ -261,7 +287,11 @@ class Conv:
                 args = []
                 for a in c.args:
                     t, ty = self.expr(a, env)
-                    if ty not in SCALAR:
+                    if ty in ("list[int]", "list[str]"):
+                        fn = "_repr_li" if ty == "list[int]" else "_repr_ls"
+                        self.need.add(fn)
+                        t = "%s(%s)" % (fn, t)
+                    elif ty not in SCALAR and ty != "exc":
                         raise Unsupported("print of %s" % ty)
                     args.append(t)
                 self.emit(ind, "print(%s)" % ", ".join(args))
@@ -375,6 +405,26 @@ class Conv:
         if isinstance(s, ast.Pass):
             self.emit(ind, "pass")
             return
+        if isinstance(s, ast.Raise) and s.cause is None:
+            e = s.exc
+            if isinstance(e, ast.Call) and isinstance(e.func, ast.Name) and e.func.id in RAISABLE                     and len(e.args) == 1 and not e.keywords:
+                m, t = self.expr(e.args[0], env)
+                self.emit(ind, "raise Error(%s)" % self.to_str(m, t))
+                return
+            raise Unsupported("raise form %s" % ast.unparse(s))
+        if isinstance(s, ast.Try) and not s.orelse and not s.finalbody and len(s.handlers) == 1:
+            h = s.handlers[0]
+            # Mojo has one Error type, so only handlers that catch everything keep Python's meaning
+            if h.type is not None and not (isinstance(h.type, ast.Name) and h.type.id == "Exception"):
+                raise Unsupported("except %s (only bare / Exception)" % ast.unparse(h.type))
+            self.emit(ind, "try:")
+            self.body(s.body, env, ind + 1)
+            self.emit(ind, "except _err:")
+            if h.name:
+                env[h.name] = "exc"  # usable only through print / str() / f-strings, like a Python exception
+                self.emit(ind + 1, "var %s = String(_err)" % h.name)
+            self.body(h.body, env, ind + 1)
+            return
         raise Unsupported("statement %s" % ast.unparse(s).splitlines()[0])
 
 
@@ -436,7 +486,9 @@ def convert(src):
         conv.ret = None
         conv.params = set()
         conv.body(main_stmts, {}, 1)
-    out = "\n".join(conv.lines).rstrip() + "\n"
+    for name in sorted(conv.need, reverse=True):
+        conv.lines[2:2] = HELPERS[name].split("\n") + ["", ""]
+    out ="\n".join(conv.lines).rstrip() + "\n"
     if "__DICT_LITERAL__" in out:
         raise Unsupported("dict literal outside a plain assignment")
     return out
