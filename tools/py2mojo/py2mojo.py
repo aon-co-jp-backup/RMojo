@@ -110,6 +110,11 @@ HELPERS = {
 }
 
 
+CMP_OPS = {ast.Eq: ("__eq__", "__eq__"), ast.NotEq: ("__ne__", "__ne__"), ast.Lt: ("__lt__", "__gt__"),
+           ast.Gt: ("__gt__", "__lt__"), ast.LtE: ("__le__", "__ge__"), ast.GtE: ("__ge__", "__le__")}
+CMP_DUNDERS = {"__eq__", "__ne__", "__lt__", "__gt__", "__le__", "__ge__"}
+ARITH_OPS = {ast.Add: "__add__", ast.Sub: "__sub__", ast.Mult: "__mul__"}
+ARITH_DUNDERS = set(ARITH_OPS.values())
 SCALAR = {"int": "Int", "str": "String", "bool": "Bool", "float": "Float64"}
 NUM = ("int", "float")
 
@@ -244,6 +249,11 @@ class Conv:
         if isinstance(n, ast.BinOp) and (type(n.op) in BINOPS or isinstance(n.op, ast.Div)):
             a, ta = self.expr(n.left, env)
             b, tb = self.expr(n.right, env)
+            if ta.startswith("cls:") or tb.startswith("cls:"):
+                dn = ARITH_OPS.get(type(n.op))
+                if ta != tb or dn not in self.classes[ta[4:]]["methods"]:
+                    raise Unsupported("binop on objects %s" % ast.unparse(n))
+                return "%s.%s(%s)" % (a, dn, b), ta
             if ta in NUM and tb in NUM and ("float" in (ta, tb) or isinstance(n.op, ast.Div)):
                 # Python promotes int to float; `/` is always true division
                 a, _ = coerce(a, ta, "float")
@@ -273,10 +283,18 @@ class Conv:
                     raise Unsupported("compare %s" % ast.unparse(n))
                 r, tr = self.expr(c, env)
                 if (tl or "").startswith("cls:") or (tr or "").startswith("cls:"):
-                    # only a class's own __eq__ gives == a meaning both languages share; != is its negation (Python 3)
-                    if not (tl == tr and isinstance(op, (ast.Eq, ast.NotEq)) and "__eq__" in self.classes[tl[4:]]["methods"]):
+                    # only the class's own methods give a comparison a meaning both languages share. Python tries
+                    # a.__op__(b), then the reflected b.__rop__(a); != falls back to `not __eq__` (Python 3)
+                    ms = self.classes[tl[4:]]["methods"] if tl == tr else {}
+                    own, refl = CMP_OPS.get(type(op), (None, None))
+                    if own in ms:
+                        parts.append("%s.%s(%s)" % (left, own, r))
+                    elif refl in ms and not isinstance(op, (ast.Eq, ast.NotEq)):
+                        parts.append("%s.%s(%s)" % (r, refl, left))
+                    elif isinstance(op, ast.NotEq) and "__eq__" in ms:
+                        parts.append("not %s.__eq__(%s)" % (left, r))
+                    else:
                         raise Unsupported("comparing objects (identity vs value)")
-                    parts.append("%s%s.__eq__(%s)" % ("not " if isinstance(op, ast.NotEq) else "", left, r))
                     left, tl = r, tr
                     continue
                 if tl in NUM and tr in NUM and tl != tr:
@@ -829,10 +847,18 @@ def collect_classes(tree, conv):
                 raise Unsupported("%s.__str__ must be (self) -> str" % s.name)
             if m.name == "__len__" and (len(a.args) != 1 or not (isinstance(m.returns, ast.Name) and m.returns.id == "int")):
                 raise Unsupported("%s.__len__ must be (self) -> int" % s.name)
-            if m.name == "__eq__" and (len(a.args) != 2 or ann_type(a.args[1].annotation) != "cls:" + s.name
-                                       or not (isinstance(m.returns, ast.Name) and m.returns.id == "bool")):
-                raise Unsupported("%s.__eq__ must be (self, other: %s) -> bool" % (s.name, s.name))
-            if m.name.startswith("__") and m.name not in ("__init__", "__str__", "__len__", "__eq__"):
+            if m.name in CMP_DUNDERS and (len(a.args) != 2 or ann_type(a.args[1].annotation) != "cls:" + s.name
+                                          or not (isinstance(m.returns, ast.Name) and m.returns.id == "bool")):
+                raise Unsupported("%s.%s must be (self, other: %s) -> bool" % (s.name, m.name, s.name))
+            if m.name in ARITH_DUNDERS:
+                if len(a.args) != 2 or ann_type(a.args[1].annotation) != "cls:" + s.name or ann_type(m.returns) != "cls:" + s.name:
+                    raise Unsupported("%s.%s must be (self, other: %s) -> %s" % (s.name, m.name, s.name, s.name))
+                # Python returns whatever object the method returns; only a fresh instance keeps the value meaning
+                for r in ast.walk(m):
+                    if isinstance(r, ast.Return) and not (isinstance(r.value, ast.Call) and isinstance(r.value.func, ast.Name)
+                                                          and r.value.func.id == s.name):
+                        raise Unsupported("%s.%s must return a new %s(...)" % (s.name, m.name, s.name))
+            if m.name.startswith("__") and m.name not in ("__init__", "__str__", "__len__") + tuple(CMP_DUNDERS) + tuple(ARITH_DUNDERS):
                 raise Unsupported("special method %s.%s" % (s.name, m.name))
             methods[m.name] = m
         if "__init__" not in methods:
@@ -844,7 +870,7 @@ def collect_classes(tree, conv):
             pts = [ann_type(x.annotation) if x.annotation else None for x in m.args.args[1:]]
             if None in pts:
                 raise Unsupported("unannotated parameter in %s.%s" % (name, mn))
-            if any(t.startswith("cls:") for t in pts) and mn != "__eq__":
+            if any(t.startswith("cls:") for t in pts) and mn not in CMP_DUNDERS and mn not in ARITH_DUNDERS:
                 raise Unsupported("object parameter in method %s.%s" % (name, mn))
             sig[mn] = (pts, ann_type(m.returns) if m.returns else None)
         conv.classes[name] = {"fields": {}, "init": sig["__init__"][0], "methods": {}, "node": s, "defs": methods}

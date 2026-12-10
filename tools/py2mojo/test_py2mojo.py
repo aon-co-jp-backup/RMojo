@@ -80,7 +80,12 @@ class Refuses(unittest.TestCase):
         self.bad(cls + "class Q:\n    def __init__(self):\n        self.p = P(1)\nq = Q()\nr = q.p\n")
         self.bad(cls + "p = P(1)\nprint(p)\n")                          # printing an object
         self.bad("class Q(P):\n    pass\n")                             # inheritance
-        self.bad(cls.replace("        self.x = x\n", "        self.x = x\n    def __lt__(self, o: P) -> bool:\n        return True\n") + "print(1)\n")
+        self.bad(cls.replace("        self.x = x\n", "        self.x = x\n    def __hash__(self) -> int:\n        return 1\n") + "print(1)\n")
+        # arithmetic dunders must return a fresh instance (returning self would alias)
+        self.bad(cls.replace("        self.x = x\n", "        self.x = x\n    def __add__(self, o: \"P\") -> \"P\":\n        return self\n") + "print(1)\n")
+        add = cls.replace("        self.x = x\n", "        self.x = x\n    def __add__(self, o: \"P\") -> \"P\":\n        return P(self.x + o.x)\n")
+        self.assertIn("a.__add__(b)", py2mojo.convert(add + "a = P(1)\nb = P(2)\nc = a + b\nprint(c.x)\n"))
+        self.bad(add + "a = P(1)\nc = a - a\n")
         # == needs the class's own __eq__; < and identity-like uses stay refused
         eq = cls.replace("        self.x = x\n", "        self.x = x\n    def __eq__(self, o: \"P\") -> bool:\n        return self.x == o.x\n")
         self.assertIn("not a.__eq__(b)", py2mojo.convert(eq + "a = P(1)\nb = P(1)\nprint(a != b)\n"))
