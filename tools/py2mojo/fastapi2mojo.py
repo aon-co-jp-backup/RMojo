@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from py2mojo import Conv, Unsupported, ann_type, q, SCALAR, HELPERS as PY_HELPERS  # noqa: E402
+from py2mojo import Conv, Unsupported, ann_type, q, SCALAR, mojo_type, HELPERS as PY_HELPERS  # noqa: E402
 
 METHODS = {"get", "post", "put", "delete", "patch"}
 
@@ -371,6 +371,40 @@ def _lax_num(raw: String, want_int: Bool) raises -> String:
     return String(Int(f))
 
 
+def _jitems(s: String) -> List[String]:
+    """Raw items of the JSON array `s`, or ["!invalid"] when `s` is not a well-formed array."""
+    var out = List[String]()
+    var bad = List[String]()
+    bad.append(String("!invalid"))
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = _jskip(s, 0)
+    if i >= n or Int(b[i]) != 91:
+        return bad^
+    i = _jskip(s, i + 1)
+    if i < n and Int(b[i]) == 93:
+        i = _jskip(s, i + 1)
+        if i == n:
+            return out^
+        return bad^
+    while True:
+        var e = _jend(s, i)
+        if e < 0:
+            return bad^
+        out.append(String(s[byte=i:e]))
+        i = _jskip(s, e)
+        if i < n and Int(b[i]) == 44:
+            i = _jskip(s, i + 1)
+            continue
+        if i < n and Int(b[i]) == 93:
+            i = _jskip(s, i + 1)
+            break
+        return bad^
+    if i != n:
+        return bad^
+    return out^
+
+
 def _jisstr(raw: String) -> Bool:
     return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
 
@@ -456,6 +490,8 @@ class RouteConv(Conv):
                 fields = self.body_vars[base.id]
                 key = "__".join(attrs)
                 if key in fields:
+                    if fields[key] not in SCALAR and getattr(self, "copying", False):
+                        raise Unsupported("aliasing %s.%s (write list(...) to copy)" % (base.id, ".".join(attrs)))
                     return "%s__%s" % (base.id, key), fields[key]
                 if any(f.startswith(key + "__") for f in fields):
                     raise Unsupported("nested model %s.%s used as a whole (only its fields)" % (base.id, ".".join(attrs)))
@@ -548,8 +584,10 @@ def convert(src):
                     fields += [("%s__%s" % (f.target.id, sf), st, sd) for sf, st, sd in models[f.annotation.id]]
                     continue
                 ft = ann_type(f.annotation)
-                if ft not in ("int", "float", "str", "bool"):
-                    raise Unsupported("model field %s.%s (int/float/str/bool only)" % (s.name, f.target.id))
+                if ft not in ("int", "float", "str", "bool", "list[int]", "list[str]"):
+                    raise Unsupported("model field %s.%s (int/float/str/bool/list[int]/list[str] only)" % (s.name, f.target.id))
+                if ft.startswith("list[") and f.value is not None:
+                    raise Unsupported("default of list field %s.%s" % (s.name, f.target.id))
                 if f.value is not None and not (isinstance(f.value, ast.Constant) and type(f.value.value).__name__ == ft):
                     raise Unsupported("default of %s.%s" % (s.name, f.target.id))
                 fields.append((f.target.id, ft, f.value))
@@ -625,7 +663,7 @@ def convert(src):
         sig = []
         for p in params:
             if p[2] == "body":
-                sig += ["%s__%s: %s" % (p[0], f, SCALAR[ft]) for f, ft, _ in models[p[1]]]
+                sig += ["%s__%s: %s" % (p[0], f, mojo_type(ft)) for f, ft, _ in models[p[1]]]
             else:
                 sig.append("%s: %s" % (p[0], SCALAR[p[1]]))
         conv.emit(0, "def %s(%s) raises -> String:" % (hname, ", ".join(sig)))
@@ -680,13 +718,27 @@ def convert(src):
                     if fd is None:
                         conv.emit(3, "if %s == \"!missing\":" % raw)
                         conv.emit(4, "return String(\"422\")")
-                    dflt = {"int": str(fd.value) if fd is not None and ft == "int" else "0",
+                    dflt = {"list[int]": "List[Int]()", "list[str]": "List[String]()",
+                            "int": str(fd.value) if fd is not None and ft == "int" else "0",
                             "float": repr(fd.value) if fd is not None and ft == "float" else "0.0",
                             "str": "String(%s)" % q(fd.value) if fd is not None and ft == "str" else 'String("")',
                             "bool": ("True" if fd.value else "False") if fd is not None and ft == "bool" else "False"}[ft]
                     conv.emit(3, "var %s = %s" % (v, dflt))
                     conv.emit(3, "if %s != \"!missing\":" % raw)
-                    if ft in ("int", "float"):
+                    if ft.startswith("list["):
+                        # a JSON array only (pydantic: no null, object or string); every item by the scalar rules
+                        conv.emit(4, "var its = _jitems(%s)" % raw)
+                        conv.emit(4, "for it in its:")
+                        if ft == "list[int]":
+                            conv.emit(5, "var u = _lax_num(it, True)")
+                            conv.emit(5, "if u == \"!bad\":")
+                            conv.emit(6, "return String(\"422\")")
+                            conv.emit(5, "%s.append(atol(u))" % v)
+                        else:
+                            conv.emit(5, "if not _jisstr(it):")
+                            conv.emit(6, "return String(\"422\")")
+                            conv.emit(5, "%s.append(_junq(it))" % v)
+                    elif ft in ("int", "float"):
                         # pydantic lax mode (measured): numbers, true/false, quoted numbers with surrounding
                         # spaces or digit-separating underscores; an int also takes a whole float such as 3.0 or 1e2
                         conv.emit(4, "var u = _lax_num(%s, %s)" % (raw, "True" if ft == "int" else "False"))

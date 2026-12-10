@@ -1,0 +1,14 @@
+POST /batch {"name": "a", "nums": [1, 2, 3, 4], "tags": ["x", "y"]} 200 {"name":"a","count":4,"total":10,"tags":["x","y"],"joined":"X+Y","evens":[2,4],"nums":[1,2,3,4]}
+POST /batch {"name": "empty", "nums": [], "tags": []} 200 {"name":"empty","count":0,"total":0,"tags":[],"joined":"","evens":[],"nums":[]}
+POST /batch {"name": "lax", "nums": [1.0, "2", " 3 ", true, "1_0"], "tags": ["caf\u00e9", "日本"]} 200 {"name":"lax","count":5,"total":17,"tags":["café","日本"],"joined":"CAFÉ+日本","evens":[2,10],"nums":[1,2,3,1,10]}
+POST /batch {"name": "nested", "nums": [ 5 ,6 ], "tags": [ "a" , "b,c" ], "extra": [[1], {"k": [2]}]} 200 {"name":"nested","count":2,"total":11,"tags":["a","b,c"],"joined":"A+B,C","evens":[6],"nums":[5,6]}
+POST /batch {"name": "badnum", "nums": [1, "x"], "tags": []} 422
+POST /batch {"name": "frac", "nums": [1.5], "tags": []} 422
+POST /batch {"name": "numtag", "nums": [], "tags": [1]} 422
+POST /batch {"name": "nulltag", "nums": [], "tags": [null]} 422
+POST /batch {"name": "notlist", "nums": 5, "tags": []} 422
+POST /batch {"name": "strlist", "nums": "123", "tags": []} 422
+POST /batch {"name": "objlist", "nums": {"a": 1}, "tags": []} 422
+POST /batch {"name": "nulllist", "nums": null, "tags": []} 422
+POST /batch {"name": "miss", "tags": []} 422
+POST /batch {"name": "trail", "nums": [1,], "tags": []} 422

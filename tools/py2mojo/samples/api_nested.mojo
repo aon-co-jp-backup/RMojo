@@ -320,6 +320,40 @@ def _lax_num(raw: String, want_int: Bool) raises -> String:
     return String(Int(f))
 
 
+def _jitems(s: String) -> List[String]:
+    """Raw items of the JSON array `s`, or ["!invalid"] when `s` is not a well-formed array."""
+    var out = List[String]()
+    var bad = List[String]()
+    bad.append(String("!invalid"))
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = _jskip(s, 0)
+    if i >= n or Int(b[i]) != 91:
+        return bad^
+    i = _jskip(s, i + 1)
+    if i < n and Int(b[i]) == 93:
+        i = _jskip(s, i + 1)
+        if i == n:
+            return out^
+        return bad^
+    while True:
+        var e = _jend(s, i)
+        if e < 0:
+            return bad^
+        out.append(String(s[byte=i:e]))
+        i = _jskip(s, e)
+        if i < n and Int(b[i]) == 44:
+            i = _jskip(s, i + 1)
+            continue
+        if i < n and Int(b[i]) == 93:
+            i = _jskip(s, i + 1)
+            break
+        return bad^
+    if i != n:
+        return bad^
+    return out^
+
+
 def _jisstr(raw: String) -> Bool:
     return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
 
