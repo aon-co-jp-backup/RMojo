@@ -66,8 +66,9 @@ class Refuses(unittest.TestCase):
 
     def test_body_model_limits(self):
         head = "from fastapi import FastAPI\nfrom pydantic import BaseModel\napp = FastAPI()\n"
-        # float fields and two body models are not supported (pydantic coercions not reproduced)
-        for src in ("class M(BaseModel):\n    x: float\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
+        # list fields, an int default on a float field, and two body models are not supported
+        for src in ("class M(BaseModel):\n    x: list[int]\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
+                    "class M(BaseModel):\n    x: float = 1\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
                     "class M(BaseModel):\n    x: int\n@app.post('/m')\ndef m(a: M, b: M):\n    return {'x': 1}\n",
                     "class M(BaseModel):\n    x: int\n@app.post('/m')\ndef m(b: M):\n    return {'y': b.y}\n"):
             with self.assertRaises(Unsupported):

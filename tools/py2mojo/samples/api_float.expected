@@ -1,0 +1,14 @@
+POST /orders {"item": "pen", "price": 1.5} 200 {"item":"pen","subtotal":1.5,"tax":0.15000000000000002,"total":1.65,"half":0.75}
+POST /orders {"item": "box", "price": 3, "qty": 3} 200 {"item":"box","subtotal":9.0,"tax":0.9,"total":9.9,"half":1.5}
+POST /orders {"item": "gem", "price": 0.1, "qty": 3, "rate": 0.2} 200 {"item":"gem","subtotal":0.30000000000000004,"tax":0.06000000000000001,"total":0.36000000000000004,"half":0.05}
+POST /orders {"item": "big", "price": 1e20} 200 {"item":"big","subtotal":1e+20,"tax":1e+19,"total":1.1e+20,"half":5e+19}
+POST /orders {"item": "tiny", "price": 2.5E-5, "rate": 0} 200 {"item":"tiny","subtotal":2.5e-05,"tax":0.0,"total":2.5e-05,"half":1.25e-05}
+POST /orders {"item": "q", "price": "7.25"} 200 {"item":"q","subtotal":7.25,"tax":0.7250000000000001,"total":7.975,"half":3.625}
+POST /orders {"item": "neg", "price": -1.0} 400 {"detail":"negative price"}
+POST /orders {"item": "z", "price": -0.0} 200 {"item":"z","subtotal":-0.0,"tax":-0.0,"total":-0.0,"half":-0.0}
+POST /orders {"item": "bad", "price": "abc"} 422
+POST /orders {"item": "bad2", "price": 1.} 422
+POST /orders {"item": "bad3", "price": [1.5]} 422
+POST /orders {"item": "miss"} 422
+POST /orders {"item": "nul", "price": null} 422
+GET /scale/4 200 {"k":4,"v":12}

@@ -12,9 +12,9 @@ Converts the routing of a small FastAPI (or a FastAPI app sped up by RFastAPI: `
     (the same bytes FastAPI's JSONResponse writes)
   - the module-level `REQUESTS = [("GET", "/items/3?q=x"), ...]` list becomes `main()`, printing one line per request.
     For 422 only the status is printed (FastAPI's validation body is not reproduced).
-  - a JSON request body bound to one pydantic `BaseModel` of int/str/bool fields (literal defaults allowed):
+  - a JSON request body bound to one pydantic `BaseModel` of int/float/str/bool fields (literal defaults allowed):
     missing required field, wrong type, malformed JSON -> 422; int accepts a JSON integer or a quoted integer
-    (pydantic lax mode), str only a JSON string, bool only true/false; unknown keys are ignored.
+    (pydantic lax mode), float a JSON number or a quoted one in strict JSON number form, str only a JSON string, bool only true/false; unknown keys are ignored.
     REQUESTS entries may carry the body as a third item: ("POST", "/items", '{"name": "pen"}').
 Float fields, nested models, several body models, dependencies, response models, async I/O, headers and cookies
 are NOT supported (raises Unsupported -> TODO). JSON \\uXXXX escapes inside body strings are not decoded.
@@ -172,7 +172,7 @@ def _jls(xs: List[String]) -> String:
 
 
 def json_of(text, t):
-    if t == "int":
+    if t in ("int", "float"):
         return "String(%s)" % text
     if t == "str":
         return "_js(%s)" % text
@@ -280,6 +280,37 @@ def _jfield(s: String, key: String) -> String:
     if i != n:
         return String("!invalid")
     return found
+
+
+def _is_num(s: String) -> Bool:
+    """JSON number grammar: -?digits(.digits)?([eE][+-]?digits)?"""
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = 0
+    if i < n and Int(b[i]) == 45:
+        i += 1
+    var d0 = i
+    while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+        i += 1
+    if i == d0:
+        return False
+    if i < n and Int(b[i]) == 46:
+        i += 1
+        var f0 = i
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            i += 1
+        if i == f0:
+            return False
+    if i < n and (Int(b[i]) == 101 or Int(b[i]) == 69):
+        i += 1
+        if i < n and (Int(b[i]) == 43 or Int(b[i]) == 45):
+            i += 1
+        var e0 = i
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            i += 1
+        if i == e0:
+            return False
+    return i == n
 
 
 def _jisstr(raw: String) -> Bool:
@@ -403,8 +434,8 @@ def convert(src):
                 if not (isinstance(f, ast.AnnAssign) and isinstance(f.target, ast.Name)):
                     raise Unsupported("model %s: only annotated fields" % s.name)
                 ft = ann_type(f.annotation)
-                if ft not in ("int", "str", "bool"):
-                    raise Unsupported("model field %s.%s (int/str/bool only)" % (s.name, f.target.id))
+                if ft not in ("int", "float", "str", "bool"):
+                    raise Unsupported("model field %s.%s (int/float/str/bool only)" % (s.name, f.target.id))
                 if f.value is not None and not (isinstance(f.value, ast.Constant) and type(f.value.value).__name__ == ft):
                     raise Unsupported("default of %s.%s" % (s.name, f.target.id))
                 fields.append((f.target.id, ft, f.value))
@@ -523,6 +554,7 @@ def convert(src):
                         conv.emit(3, "if %s == \"!missing\":" % raw)
                         conv.emit(4, "return String(\"422\")")
                     dflt = {"int": str(fd.value) if fd is not None and ft == "int" else "0",
+                            "float": repr(fd.value) if fd is not None and ft == "float" else "0.0",
                             "str": "String(%s)" % q(fd.value) if fd is not None and ft == "str" else 'String("")',
                             "bool": ("True" if fd.value else "False") if fd is not None and ft == "bool" else "False"}[ft]
                     conv.emit(3, "var %s = %s" % (v, dflt))
@@ -532,6 +564,12 @@ def convert(src):
                         conv.emit(4, "if not _is_int(u):")
                         conv.emit(5, "return String(\"422\")")
                         conv.emit(4, "%s = atol(u)" % v)
+                    elif ft == "float":
+                        # a JSON number, or a quoted one (pydantic lax mode; only the strict JSON number form here)
+                        conv.emit(4, "var u = _junq(%s) if _jisstr(%s) else %s" % (raw, raw, raw))
+                        conv.emit(4, "if not _is_num(u):")
+                        conv.emit(5, "return String(\"422\")")
+                        conv.emit(4, "%s = atof(u)" % v)
                     elif ft == "str":
                         conv.emit(4, "if not _jisstr(%s):" % raw)
                         conv.emit(5, "return String(\"422\")")

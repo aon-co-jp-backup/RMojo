@@ -261,6 +261,37 @@ def _jfield(s: String, key: String) -> String:
     return found
 
 
+def _is_num(s: String) -> Bool:
+    """JSON number grammar: -?digits(.digits)?([eE][+-]?digits)?"""
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = 0
+    if i < n and Int(b[i]) == 45:
+        i += 1
+    var d0 = i
+    while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+        i += 1
+    if i == d0:
+        return False
+    if i < n and Int(b[i]) == 46:
+        i += 1
+        var f0 = i
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            i += 1
+        if i == f0:
+            return False
+    if i < n and (Int(b[i]) == 101 or Int(b[i]) == 69):
+        i += 1
+        if i < n and (Int(b[i]) == 43 or Int(b[i]) == 45):
+            i += 1
+        var e0 = i
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            i += 1
+        if i == e0:
+            return False
+    return i == n
+
+
 def _jisstr(raw: String) -> Bool:
     return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
 
