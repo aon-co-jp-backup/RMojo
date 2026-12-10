@@ -533,3 +533,15 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 - **An existing bug found through the sample, now fixed**: when a class stored in a list (`Copyable`) had a field of another class, Mojo stopped with "field cannot be copied". The set of classes that get `Copyable, Movable` is now closed over their fields.
 - **Measured**: **all 21 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `strs` (`__str__` on Money/Item, negative amounts, nested `str`, f-strings, list elements). RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped.
 - Not done: inheritance, other special methods such as `__eq__` and `__len__`.
+
+## 2026-12-11 追記(21): 特殊メソッド `__eq__` と `__len__` / The special methods `__eq__` and `__len__`
+**日本語**:
+- py2mojo: `__eq__(self, other: "Vec") -> bool` に対応。同じクラスどうしの `a == b` は `a.__eq__(b)`、`a != b` は `not a.__eq__(b)`(Python 3 は `__ne__` が無ければ `__eq__` の否定)。`other` は読み取り専用の参照で渡す(Mojo の既定)。`__eq__` の無いクラスの比較・`<` などは従来どおり拒否(同一性か値かが決まらないため)。注釈は Python 3.12 でクラス本体の中から自分の名前を参照できないので、文字列の前方参照 `"Vec"` を読むようにした。
+- `__len__(self) -> int` に対応: `len(obj)` は `obj.__len__()`。`__len__` の無いクラスの `len()` は拒否。
+- **実測**: 新しい見本 `specials`(`==`/`!=`、変更後の比較、リストの要素との比較、`__len__`)を含む**全22見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(RMojo 本体は変更なし)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(生成形と拒否の試験を追加)。
+- 未対応: 継承、`__lt__`・`__hash__`・`__add__` などの他の特殊メソッド。
+**English**:
+- py2mojo: classes may define `__eq__(self, other: "Vec") -> bool`. `a == b` between instances of that class becomes `a.__eq__(b)` and `a != b` becomes `not a.__eq__(b)` (in Python 3, a missing `__ne__` negates `__eq__`). `other` is passed as a read-only reference (Mojo's default). Comparing a class without `__eq__`, and `<` and the like, are still refused (identity versus value would be undecided). Python 3.12 cannot name a class inside its own body in an annotation, so the quoted forward reference `"Vec"` is now read.
+- `__len__(self) -> int` is supported: `len(obj)` becomes `obj.__len__()`. `len()` of a class without `__len__` is refused.
+- **Measured**: **all 22 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `specials` (`==`/`!=`, comparing after a change, comparing with list elements, `__len__`). RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).
+- Not done: inheritance, other special methods such as `__lt__`, `__hash__` and `__add__`.

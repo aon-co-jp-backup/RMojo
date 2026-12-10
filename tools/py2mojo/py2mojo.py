@@ -143,6 +143,8 @@ def ann_type(node):
     """Python annotation -> (python type key, Mojo type)."""
     if node is None:
         return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in KNOWN_CLASSES:
+        node = ast.Name(id=node.value)  # a quoted forward reference such as other: "Vec"
     if isinstance(node, ast.Name) and node.id in SCALAR:
         return node.id
     if isinstance(node, ast.Name) and node.id in KNOWN_CLASSES:
@@ -271,7 +273,12 @@ class Conv:
                     raise Unsupported("compare %s" % ast.unparse(n))
                 r, tr = self.expr(c, env)
                 if (tl or "").startswith("cls:") or (tr or "").startswith("cls:"):
-                    raise Unsupported("comparing objects (identity vs value)")
+                    # only a class's own __eq__ gives == a meaning both languages share; != is its negation (Python 3)
+                    if not (tl == tr and isinstance(op, (ast.Eq, ast.NotEq)) and "__eq__" in self.classes[tl[4:]]["methods"]):
+                        raise Unsupported("comparing objects (identity vs value)")
+                    parts.append("%s%s.__eq__(%s)" % ("not " if isinstance(op, ast.NotEq) else "", left, r))
+                    left, tl = r, tr
+                    continue
                 if tl in NUM and tr in NUM and tl != tr:
                     left, _ = coerce(left, tl, "float")
                     r, _ = coerce(r, tr, "float")
@@ -374,6 +381,10 @@ class Conv:
         if isinstance(f, ast.Name):
             if f.id == "len":
                 a, t = self.expr(n.args[0], env)
+                if t.startswith("cls:"):
+                    if "__len__" not in self.classes[t[4:]]["methods"]:
+                        raise Unsupported("len() of %s without __len__" % t[4:])
+                    return "%s.__len__()" % a, "int"
                 if t == "str":
                     self.need.add("_ulen")
                     return "_ulen(%s)" % a, "int"  # code points, as Python's len()
@@ -813,7 +824,12 @@ def collect_classes(tree, conv):
                 raise Unsupported("method shape %s.%s" % (s.name, m.name))
             if m.name == "__str__" and (len(a.args) != 1 or not (isinstance(m.returns, ast.Name) and m.returns.id == "str")):
                 raise Unsupported("%s.__str__ must be (self) -> str" % s.name)
-            if m.name.startswith("__") and m.name not in ("__init__", "__str__"):
+            if m.name == "__len__" and (len(a.args) != 1 or not (isinstance(m.returns, ast.Name) and m.returns.id == "int")):
+                raise Unsupported("%s.__len__ must be (self) -> int" % s.name)
+            if m.name == "__eq__" and (len(a.args) != 2 or ann_type(a.args[1].annotation) != "cls:" + s.name
+                                       or not (isinstance(m.returns, ast.Name) and m.returns.id == "bool")):
+                raise Unsupported("%s.__eq__ must be (self, other: %s) -> bool" % (s.name, s.name))
+            if m.name.startswith("__") and m.name not in ("__init__", "__str__", "__len__", "__eq__"):
                 raise Unsupported("special method %s.%s" % (s.name, m.name))
             methods[m.name] = m
         if "__init__" not in methods:
@@ -825,7 +841,7 @@ def collect_classes(tree, conv):
             pts = [ann_type(x.annotation) if x.annotation else None for x in m.args.args[1:]]
             if None in pts:
                 raise Unsupported("unannotated parameter in %s.%s" % (name, mn))
-            if any(t.startswith("cls:") for t in pts):
+            if any(t.startswith("cls:") for t in pts) and mn != "__eq__":
                 raise Unsupported("object parameter in method %s.%s" % (name, mn))
             sig[mn] = (pts, ann_type(m.returns) if m.returns else None)
         conv.classes[name] = {"fields": {}, "init": sig["__init__"][0], "methods": {}, "node": s, "defs": methods}

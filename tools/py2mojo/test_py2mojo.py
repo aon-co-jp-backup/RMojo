@@ -80,7 +80,12 @@ class Refuses(unittest.TestCase):
         self.bad(cls + "class Q:\n    def __init__(self):\n        self.p = P(1)\nq = Q()\nr = q.p\n")
         self.bad(cls + "p = P(1)\nprint(p)\n")                          # printing an object
         self.bad("class Q(P):\n    pass\n")                             # inheritance
-        self.bad(cls.replace("        self.x = x\n", "        self.x = x\n    def __eq__(self, o: P) -> bool:\n        return True\n") + "print(1)\n")
+        self.bad(cls.replace("        self.x = x\n", "        self.x = x\n    def __lt__(self, o: P) -> bool:\n        return True\n") + "print(1)\n")
+        # == needs the class's own __eq__; < and identity-like uses stay refused
+        eq = cls.replace("        self.x = x\n", "        self.x = x\n    def __eq__(self, o: \"P\") -> bool:\n        return self.x == o.x\n")
+        self.assertIn("not a.__eq__(b)", py2mojo.convert(eq + "a = P(1)\nb = P(1)\nprint(a != b)\n"))
+        self.bad(eq + "a = P(1)\nb = P(1)\nprint(a < b)\n")
+        self.bad(cls + "a = P(1)\nprint(len(a))\n")
         self.bad("class L:\n    def __init__(self):\n        self.xs: list[int] = []\nl = L()\nys = l.xs\n")
 
     def test_unannotated_param(self):
