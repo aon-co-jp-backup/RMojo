@@ -351,3 +351,21 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 - **Design limits (refused to keep the meaning)**: Python objects are references and Mojo structs are values, so an instance may only live in one local variable. Aliasing (`q = p`), comparing (`==`: identity or value?), printing, storing an instance in a list/dict, passing or returning it, and aliasing a list/dict field (`ys = obj.xs`) are **refused**, as are inheritance and special methods such as `__str__`.
 - **Measured**: the new sample `classes` (Counter: fields, a list field, chained `mut`; Account: a float field, a dict field, exceptions, division by zero) **matches Python on both real Mojo (WSL, Mojo 1.2.0) and RMojo** (RMojo itself unchanged). All 10 samples MATCH on both. `test_py2mojo.py`: 9 passed (refusal tests added; one golden test skipped under Windows Python 3.14).
 - Not done: instances as arguments, return values or collection items (needs a design for references), inheritance, special methods, comparison against the real rfastapi.
+
+## 2026-12-10 追記(7): Web・GitHub 調査 / Web and GitHub research
+**日本語**:
+- 出典と取り入れた点:
+  - Mojo v0.26.2 の変更記録 https://mojolang.org/releases/v0.26.2/ : `def` は暗黙に例外を投げなくなり、投げるなら `raises` が要る。→ py2mojo は例外の可能性がある関数・`main` に `raises` を明示する現行の方式を維持(正しいことを確認)。
+  - Mojo v1.0.0b2 https://mojolang.org/releases/v1.0.0b2/ : 旧 `fn` はコンパイルエラー。→ 生成コードに `fn` を使わない方針を維持。
+  - Mojo 1.2(パターンマッチ・`if case`/`while case`・リストの分解。二次情報: https://linuxiac.com/?p=221755 、公式 https://docs.modular.com/mojo/changelog ): 生成コードでは使わない(RMojo の構文読み替えが未対応で、両方で動く形を優先)。今後タプル展開の変換に使えるか要検討。
+  - 先行事例 msaelices/py2mojo https://github.com/msaelices/py2mojo (MIT、最終更新 2024-05): ast で一部だけ置き換え「残りは Mojo が Python の上位集合なので有効」とする方式。→ 現在の Mojo は上位集合ではない(上記の `raises`・`fn` 廃止)ため、**本ツールは対応外を拒否して TODO にする方式を維持**。コードは参照のみで写していない。
+  - py2many https://github.com/py2many/py2many (多言語向け ast 変換、Mojo 出力あり): 型推論の層を持つ設計。→ 本ツールは型注釈必須で推論しない(誤変換を避けるため)ことを再確認。コードは写していない。
+- 既知の落とし穴(本ツールで実測して対処済み): 参照と値の違い(別名・クラス)、注釈が値を変えない、0 除算の文言の版差、文字列のバイト/文字数。
+**English**:
+- Sources and what was taken:
+  - Mojo v0.26.2 notes https://mojolang.org/releases/v0.26.2/ : `def` no longer raises implicitly; raising needs `raises`. → py2mojo keeps writing `raises` explicitly (confirmed correct).
+  - Mojo v1.0.0b2 https://mojolang.org/releases/v1.0.0b2/ : the legacy `fn` is a compile error. → generated code never uses `fn`.
+  - Mojo 1.2 (pattern matching, `if case`/`while case`, list destructuring; secondary source https://linuxiac.com/?p=221755 , official https://docs.modular.com/mojo/changelog ): not used in generated code (RMojo's syntax mapping lacks it; output must run on both). May help tuple unpacking later.
+  - Prior art msaelices/py2mojo https://github.com/msaelices/py2mojo (MIT, last push 2024-05): replaces parts via ast and assumes "the rest is valid because Mojo is a Python superset". → current Mojo is not a superset (`raises`, no `fn`), so **this tool keeps refusing anything unsupported as TODO**. Code was only read, not copied.
+  - py2many https://github.com/py2many/py2many (multi-language ast transpiler with a Mojo backend): has a type-inference layer. → this tool requires annotations and infers nothing, to avoid mis-conversion. No code copied.
+- Known pitfalls (measured and handled here): references vs values (aliasing, classes), annotations convert nothing, version-dependent ZeroDivisionError texts, byte vs code-point string length.
