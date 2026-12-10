@@ -495,3 +495,17 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 - RMojo itself: `src/mojo_syntax.rs` reads `for ref x in xs:` as `for x in xs:` (RMojo's loop names already are the elements). Added to the `py2mojo_spellings` test.
 - **Measured**: the `roster` sample gained changes inside loops (a local list, inside a method, through a function parameter), and **all 18 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. Regressions: `tests/run.py` 0 differences, `cargo test` passed (12 + 4), `test_py2mojo.py` all 9 under WSL 3.12 and 8 under Windows 3.14 (a test for the generated `for ref` added).
 - Not done: dicts of instances, inheritance and special methods.
+
+## 2026-12-11 追記(18): インスタンスの辞書 / Dicts of instances
+**日本語**:
+- py2mojo: `dict[str, Account]` のようなインスタンスの辞書に対応(ローカル変数とクラスの欄)。入れられるのはその場で作った新しいインスタンスだけ。`d[k].balance *= 2`・`for k in d:` と `d[k]` での読み取り・`in`・`len` が使える。`d[k].deposit(..)` のような `mut` メソッドの呼び出しは、Mojo では `d[k]` がコピーを要求するため `ref _r1 = d[k]` で参照を束ねてから呼ぶ(実 Mojo で動作を確かめてから採用)。
+- **拒否**: 要素の取り出し(`a = d[k]`)、`get`・`items()`、式の中での `mut` メソッド呼び出し、関数の引数・戻り値にすること。
+- RMojo 本体: `ref r = x` を、Mojo モードの代入コピーをしない組み込み `__ref` に読み替える(`src/mojo_syntax.rs`・`src/lib.rs`)。
+- **実測**: 新しい見本 `registry`(Bank が Account の辞書を持つ、`KeyError`、例外)を含む**全19見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**。回帰: `tests/run.py` 差分0、`cargo test` 成功(12件+4件)、`test_py2mojo.py` は WSL 3.12 で全9件・Windows 3.14 で8件成功。
+- 未対応: 継承・特殊メソッド、`list[bool]`。
+**English**:
+- py2mojo: dicts of instances such as `dict[str, Account]` (local variables and class fields). Only new instances go in. `d[k].balance *= 2`, reading via `for k in d:` and `d[k]`, `in` and `len` work. Calling a `mut` method such as `d[k].deposit(..)` binds a reference first with `ref _r1 = d[k]`, because Mojo's `d[k]` would otherwise need a copy (adopted after checking it on real Mojo).
+- **Refused**: taking a value out (`a = d[k]`), `get` and `items()`, `mut` method calls inside expressions, and passing or returning such dicts.
+- RMojo itself: `ref r = x` is read as the builtin `__ref`, which skips the Mojo-mode copy on assignment (`src/mojo_syntax.rs`, `src/lib.rs`).
+- **Measured**: **all 19 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `registry` (a Bank holding a dict of Accounts, `KeyError`, exceptions). Regressions: `tests/run.py` 0 differences, `cargo test` passed (12 + 4), `test_py2mojo.py` all 9 under WSL 3.12 and 8 under Windows 3.14.
+- Not done: inheritance and special methods, `list[bool]`.
