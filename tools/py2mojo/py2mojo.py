@@ -9,7 +9,9 @@ Converts a small, honest subset of Python into Mojo:
   - top-level statements become `def main()`
   - list / dict comprehensions as the whole right-hand side of an assignment
   - float (Float64; print matches Python), raise X("msg"), try with one bare / `except Exception` handler, printing list[int]/list[str]
-Anything else (classes, imports, typed except, finally, lambda, ...)
+  - plain classes -> structs (instances live in one local variable; aliasing, comparing, printing, storing or passing
+    an instance is refused because Python objects are references and Mojo structs are values)
+Anything else (inheritance, special methods, imports, typed except, finally, lambda, ...)
 raises `Unsupported` and the file is reported as TODO instead of being mis-converted.
 
 使い方 / usage:
@@ -161,6 +163,7 @@ class Conv:
         self.pending_dict = None
         self.ret = None
         self.need = set()  # runtime helpers used (see HELPERS)
+        self.classes = {}  # name -> {"fields": {f: t}, "init": [pt], "methods": {m: (pts, rt, mut)}}
 
     # ---- expressions: return (mojo text, python type) ----
     def expr(self, n, env, want=None):
@@ -182,6 +185,21 @@ class Conv:
                 # Python would alias the same list/dict; Mojo would copy. Refuse instead of changing meaning.
                 raise Unsupported("aliasing %s (write list(%s) / dict(%s) to copy)" % (n.id, n.id, n.id))
             return n.id, t
+        if isinstance(n, ast.Attribute):
+            copying, self.copying = getattr(self, "copying", False), False
+            try:
+                o, t = self.expr(n.value, env)
+            finally:
+                self.copying = copying
+            if not t.startswith("cls:"):
+                raise Unsupported("attribute %s" % ast.unparse(n))
+            fields = self.classes[t[4:]]["fields"]
+            if n.attr not in fields:
+                raise Unsupported("unknown field %s" % ast.unparse(n))
+            ft = fields[n.attr]
+            if copying and ft not in SCALAR:
+                raise Unsupported("aliasing %s (write list(...) / dict(...) to copy)" % ast.unparse(n))
+            return "%s.%s" % (o, n.attr), ft
         if isinstance(n, ast.BinOp) and (type(n.op) in BINOPS or isinstance(n.op, ast.Div)):
             a, ta = self.expr(n.left, env)
             b, tb = self.expr(n.right, env)
@@ -213,6 +231,8 @@ class Conv:
                 if type(op) not in CMPOPS:
                     raise Unsupported("compare %s" % ast.unparse(n))
                 r, tr = self.expr(c, env)
+                if (tl or "").startswith("cls:") or (tr or "").startswith("cls:"):
+                    raise Unsupported("comparing objects (identity vs value)")
                 if tl in NUM and tr in NUM and tl != tr:
                     left, _ = coerce(left, tl, "float")
                     r, _ = coerce(r, tr, "float")
@@ -333,6 +353,16 @@ class Conv:
                     raise Unsupported(f.id)
                 rt = "float" if any(t == "float" for _, t in args) else "int"
                 return "%s(%s)" % (f.id, ", ".join(coerce(a, t, rt)[0] for a, t in args)), rt
+            if f.id in self.classes:
+                pts = self.classes[f.id]["init"]
+                if len(n.args) != len(pts):
+                    raise Unsupported("arguments of %s()" % f.id)
+                args = []
+                for a, pt in zip(n.args, pts):
+                    txt, t = self.expr(a, env, pt)
+                    no_int_for_float(t, pt, "argument of %s" % f.id)
+                    args.append(txt)
+                return "%s(%s)" % (f.id, ", ".join(args)), "cls:" + f.id
             if f.id in self.funcs:
                 pts, rt = self.funcs[f.id]
                 args = []
@@ -350,6 +380,16 @@ class Conv:
                 return "%s.get(%s, %s)" % (obj, k, d), elem_type(t)
             if f.attr in ("upper", "lower") and t == "str" and not n.args:
                 return "%s.%s()" % (obj, f.attr), "str"
+            if t.startswith("cls:") and f.attr in self.classes[t[4:]]["methods"]:
+                pts, rt, _ = self.classes[t[4:]]["methods"][f.attr]
+                if len(n.args) != len(pts):
+                    raise Unsupported("arguments of %s" % ast.unparse(f))
+                args = []
+                for a, pt in zip(n.args, pts):
+                    txt, at = self.expr(a, env, pt)
+                    no_int_for_float(at, pt, "argument of %s" % f.attr)
+                    args.append(txt)
+                return "%s.%s(%s)" % (obj, f.attr, ", ".join(args)), rt
         raise Unsupported("call %s" % ast.unparse(n))
 
     # ---- statements ----
@@ -358,7 +398,7 @@ class Conv:
 
     def copy_expr(self, node, env, want=None):
         """Top-level expression whose collection value is stored: a bare name is copied (Mojo collections are not implicitly copyable)."""
-        self.copying = isinstance(node, ast.Name)
+        self.copying = isinstance(node, (ast.Name, ast.Attribute))
         try:
             return self.expr(node, env, want)
         finally:
@@ -461,9 +501,11 @@ class Conv:
                 v, _ = self.expr(c.args[0], env)
                 self.emit(ind, "%s.append(%s)" % (obj, v))
                 return
-            v, _ = self.expr(c, env)
-            self.emit(ind, "_ = %s" % v)
+            v, vt = self.expr(c, env)
+            self.emit(ind, ("_ = %s" if vt else "%s") % v)
             return
+        if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Attribute) and s.value is not None:
+            return self.stmt(ast.Assign(targets=[s.target], value=s.value), env, ind)
         if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name):
             t = ann_type(s.annotation)
             name = s.target.id
@@ -479,6 +521,14 @@ class Conv:
                 if not declare and env[tg.id] != t:
                     raise Unsupported("type change of %s" % tg.id)
                 env[tg.id] = t
+                return
+            if isinstance(tg, ast.Attribute):
+                o, ft = self.expr(tg, env)
+                v, t = self.copy_expr(s.value, env, ft)
+                no_int_for_float(t, ft, o)
+                if t != ft:
+                    raise Unsupported("type change of %s" % o)
+                self.emit(ind, "%s = %s" % (o, v))
                 return
             if isinstance(tg, ast.Subscript):
                 o, _ = self.expr(tg.value, env)
@@ -599,6 +649,110 @@ class Conv:
         raise Unsupported("statement %s" % ast.unparse(s).splitlines()[0])
 
 
+def is_self_attr(n):
+    return isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"
+
+
+def collect_classes(tree, conv):
+    """Plain classes -> Mojo structs. Python objects are references and Mojo structs are values, so an instance may
+    only live in one local variable: aliasing it (`q = p`), comparing, printing, putting it in a list/dict, passing it
+    to a function or returning it are refused. Fields come from the top-level `self.x = ...` of __init__."""
+    classes = {}
+    for s in tree.body:
+        if not isinstance(s, ast.ClassDef):
+            continue
+        if s.bases or s.keywords or s.decorator_list:
+            raise Unsupported("class %s: bases/decorators" % s.name)
+        methods = {}
+        for m in s.body:
+            if isinstance(m, ast.Expr) and isinstance(m.value, ast.Constant):
+                continue
+            if not isinstance(m, ast.FunctionDef) or m.decorator_list:
+                raise Unsupported("class %s: only plain methods" % s.name)
+            a = m.args
+            if not a.args or a.args[0].arg != "self" or a.vararg or a.kwarg or a.kwonlyargs or a.defaults:
+                raise Unsupported("method shape %s.%s" % (s.name, m.name))
+            if m.name.startswith("__") and m.name != "__init__":
+                raise Unsupported("special method %s.%s" % (s.name, m.name))
+            methods[m.name] = m
+        if "__init__" not in methods:
+            raise Unsupported("class %s without __init__" % s.name)
+        classes[s.name] = (s, methods)
+    for name, (s, methods) in classes.items():
+        sig = {}
+        for mn, m in methods.items():
+            pts = [ann_type(x.annotation) if x.annotation else None for x in m.args.args[1:]]
+            if None in pts:
+                raise Unsupported("unannotated parameter in %s.%s" % (name, mn))
+            sig[mn] = (pts, ann_type(m.returns) if m.returns else None)
+        conv.classes[name] = {"fields": {}, "init": sig["__init__"][0], "methods": {}, "node": s, "defs": methods}
+        conv.classes[name]["sig"] = sig
+    # field types from __init__ (evaluated with the parameters' types)
+    for name, info in conv.classes.items():
+        init = info["defs"]["__init__"]
+        env = {x.arg: t for x, t in zip(init.args.args[1:], info["init"])}
+        for st in init.body:
+            if isinstance(st, ast.AnnAssign) and is_self_attr(st.target):
+                info["fields"][st.target.attr] = ann_type(st.annotation)
+            elif isinstance(st, ast.Assign) and len(st.targets) == 1 and is_self_attr(st.targets[0]):
+                f = st.targets[0].attr
+                if f not in info["fields"]:
+                    conv.copying = False
+                    info["fields"][f] = conv.expr(st.value, dict(env))[1]
+        for t in info["fields"].values():
+            if t is None or t.startswith("cls:") or t == "exc":
+                raise Unsupported("field type in %s" % name)
+    # methods that change self (directly, or by calling such a method on self) take `mut self`
+    mut = {(c, m) for c, info in conv.classes.items() for m, d in info["defs"].items() if m != "__init__" and any(
+        (isinstance(x, (ast.Assign, ast.AugAssign, ast.AnnAssign)) and any(
+            is_self_attr(t) or (isinstance(t, ast.Subscript) and is_self_attr(t.value))
+            for t in (x.targets if isinstance(x, ast.Assign) else [x.target])))
+        or (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "append" and is_self_attr(x.func.value))
+        for x in ast.walk(d))}
+    changed = True
+    while changed:
+        changed = False
+        for c, info in conv.classes.items():
+            for m, d in info["defs"].items():
+                if m == "__init__" or (c, m) in mut:
+                    continue
+                if any(isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and isinstance(x.func.value, ast.Name)
+                       and x.func.value.id == "self" and (c, x.func.attr) in mut for x in ast.walk(d)):
+                    mut.add((c, m))
+                    changed = True
+    for c, info in conv.classes.items():
+        for m, (pts, rt) in info["sig"].items():
+            if m != "__init__":
+                info["methods"][m] = (pts, rt, (c, m) in mut)
+
+
+def emit_struct(conv, name):
+    info = conv.classes[name]
+    conv.emit(0, "struct %s:" % name)
+    for f, t in info["fields"].items():
+        conv.emit(1, "var %s: %s" % (f, mojo_type(t)))
+    conv.emit(0, "")
+    for mn, m in info["defs"].items():
+        args = m.args.args[1:]
+        if mn == "__init__":
+            pts, rt, selfp = info["init"], None, "out self"
+        else:
+            pts, rt, is_mut = info["methods"][mn]
+            selfp = "mut self" if is_mut else "self"
+        params = "".join(", %s: %s" % (x.arg, mojo_type(t)) for x, t in zip(args, pts))
+        for x in args:
+            if any(isinstance(n, ast.Name) and n.id == x.arg and isinstance(n.ctx, ast.Store) for n in ast.walk(m)):
+                raise Unsupported("reassigned parameter %s (rename it in the Python source)" % x.arg)
+        conv.emit(1, "def %s(%s%s) raises%s:" % (mn, selfp, params, " -> %s" % mojo_type(rt) if rt else ""))
+        env = {x.arg: t for x, t in zip(args, pts)}
+        env["self"] = "cls:" + name
+        conv.ret = rt
+        conv.params = {x.arg for x in args} | {"self"}
+        conv.body(m.body, env, 2)
+        conv.emit(0, "")
+    conv.emit(0, "")
+
+
 def collect_funcs(tree):
     funcs = {}
     for s in tree.body:
@@ -637,11 +791,14 @@ def convert(src):
     tree = ast.parse(src)
     funcs = collect_funcs(tree)
     conv = Conv(funcs)
+    collect_classes(tree, conv)
     conv.emit(0, "# Generated by RMojo tools/py2mojo/py2mojo.py")
     conv.emit(0, "")
     main_stmts = []
     for s in tree.body:
-        if isinstance(s, ast.FunctionDef):
+        if isinstance(s, ast.ClassDef):
+            emit_struct(conv, s.name)
+        elif isinstance(s, ast.FunctionDef):
             emit_function(conv, s)
         elif isinstance(s, ast.If) and ast.unparse(s.test) == "__name__ == '__main__'":
             main_stmts.extend(s.body)

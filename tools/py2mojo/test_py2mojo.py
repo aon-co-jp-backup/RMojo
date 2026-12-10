@@ -47,6 +47,16 @@ class Refuses(unittest.TestCase):
         self.bad("try:\n    print(1)\nexcept Exception as e:\n    print('x' + e)\n")
         self.bad("try:\n    print(1)\nexcept Exception:\n    print(2)\nfinally:\n    print(3)\n")
 
+    def test_class_reference_semantics_are_refused(self):
+        cls = "class P:\n    def __init__(self, x: int):\n        self.x = x\n"
+        self.bad(cls + "p = P(1)\nq = p\nq.x = 2\nprint(p.x)\n")          # aliasing: Python shares, a struct copies
+        self.bad(cls + "p = P(1)\nprint(p == P(1))\n")                  # identity vs value
+        self.bad(cls + "def f(p: P) -> int:\n    return p.x\n")          # instances as parameters
+        self.bad(cls + "p = P(1)\nprint(p)\n")                          # printing an object
+        self.bad("class Q(P):\n    pass\n")                             # inheritance
+        self.bad(cls.replace("        self.x = x\n", "        self.x = x\n    def __str__(self) -> str:\n        return 'p'\n") + "print(1)\n")
+        self.bad("class L:\n    def __init__(self):\n        self.xs: list[int] = []\nl = L()\nys = l.xs\n")
+
     def test_unannotated_param(self):
         self.bad("def f(x):\n    return x\n")
 
