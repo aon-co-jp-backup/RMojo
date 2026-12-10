@@ -421,3 +421,19 @@ Situação: uma linguagem que busca compatibilidade com Mojo: sintaxe Python por
 - `fastapi2mojo.py`: `BaseModel` fields may now be `float` (defaults only as float literals; `x: float = 1` is **refused** because pydantic does not validate defaults and the value would stay an int). A JSON number (integers too: `3` becomes `3.0`) or a quoted number (pydantic lax mode) is accepted; the number must follow the JSON grammar (`-?digits(.digits)?([eE][+-]?digits)?`, helper `_is_num`), and `1.`, `"abc"`, arrays, `null` and a missing field give 422. Returned floats use FastAPI's JSON spelling (`0.15000000000000002`, `1e+20`, `2.5e-05`, `-0.0`).
 - **Measured**: the new sample `api_float` (14 requests: int to float, `1e20`, `2.5E-5`, `"7.25"`, `-0.0`, 400 and several 422s) **matches the real FastAPI 0.166.0 output on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. All 11 samples MATCH on both. `test_py2mojo.py`: all 9 under WSL 3.12, 8 under Windows 3.14 (one golden test skipped).
 - Not done: quoted numbers outside the JSON grammar (surrounding spaces, `"inf"`, `"1_0"` ...; pydantic accepts some), `inf`/`nan` in responses, nested models and list fields, `\uXXXX` in bodies.
+
+## 2026-12-11 追記(10): 本文の JSON エスケープ(`\uXXXX` など) / JSON escapes in bodies (`\uXXXX` and others)
+**日本語**:
+- `fastapi2mojo.py`: 本文の文字列で JSON の全エスケープ(`\" \\ \/ \b \f \n \r \t \uXXXX`)を読むようにした。`\uXXXX` はサロゲートの対(`😀` → 😀)を1文字にまとめる。不正なエスケープ(`\x41`・`\u12G4`・桁不足)と文字列中の生の制御文字(タブなど)は Python の `json`(strict)と同じく壊れた JSON として 422。対になっていないサロゲートは Mojo 側で例外にする(FastAPI 側も応答を UTF-8 にできず失敗するため、見本では使わない)。
+- 応答の JSON の書き出し(`_js`)も Python の `json.dumps` に合わせた: `\b`・`\f`、その他の制御文字は `\u00XX`(小文字の16進)。DEL(0x7f)はそのまま。
+- 生成コード: クエリ引数を使う経路が無いとき、使わない変数 `qs` を出さない(Mojo の警告を避けるため。見本を書く途中で `verify.sh` が警告で DIFF にして気づいた)。
+- RMojo 本体: 組み込みの `chr`(コードポイント → 1文字)を追加(`src/lib.rs`)。
+- **実測**: 新しい見本 `api_escapes`(12要求: `café`、`日本語`、サロゲート対の絵文字、`\/`、`\b \f \u0000 \u001b`、DEL、不正なエスケープ3種、生のタブ)が本物の FastAPI 0.166.0 と**実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致**。全12見本が両方で MATCH。回帰: `tests/run.py` 差分0、`cargo test` 成功(12件+4件)、`test_py2mojo.py` は WSL 3.12 で全9件・Windows 3.14 で8件成功(ゴールデン1件を飛ばす)。
+- 未対応: 入れ子のモデル・リストの欄、インスタンスを引数・戻り値で扱う形。
+**English**:
+- `fastapi2mojo.py`: body strings now read every JSON escape (`\" \\ \/ \b \f \n \r \t \uXXXX`); `\uXXXX` joins surrogate pairs into one character (`😀` → 😀). Invalid escapes (`\x41`, `\u12G4`, too few digits) and raw control characters inside a string (such as a tab) are malformed JSON and give 422, as Python's strict `json` does. A lone surrogate raises on the Mojo side (FastAPI cannot encode the response as UTF-8 either, so the sample avoids it).
+- JSON writing (`_js`) now follows Python's `json.dumps`: `\b`, `\f`, and `\u00XX` (lowercase hex) for other control characters; DEL (0x7f) is left as is.
+- Generated code: the unused variable `qs` is no longer emitted when no route has query parameters (it caused a Mojo warning, which `verify.sh` reported as a DIFF while the sample was being written).
+- RMojo itself: added the builtin `chr` (code point → one-character string) in `src/lib.rs`.
+- **Measured**: the new sample `api_escapes` (12 requests: `café`, `日本語`, an emoji from a surrogate pair, `\/`, `\b \f \u0000 \u001b`, DEL, three invalid escapes, a raw tab) **matches the real FastAPI 0.166.0 on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. All 12 samples MATCH on both. Regressions: `tests/run.py` 0 differences, `cargo test` passed (12 + 4), `test_py2mojo.py` all 9 under WSL 3.12 and 8 under Windows 3.14 (one golden test skipped).
+- Not done: nested models and list fields, instances as arguments and return values.

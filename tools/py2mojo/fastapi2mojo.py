@@ -131,7 +131,7 @@ def _js(s: String) -> String:
     var start = 0
     for i in range(len(b)):
         var c = Int(b[i])
-        if c == 34 or c == 92 or c == 10 or c == 9 or c == 13:
+        if c == 34 or c == 92 or c < 32:
             out += String(s[byte=start:i])
             if c == 34:
                 out += "\\\""
@@ -141,8 +141,16 @@ def _js(s: String) -> String:
                 out += "\\n"
             elif c == 9:
                 out += "\\t"
-            else:
+            elif c == 13:
                 out += "\\r"
+            elif c == 8:
+                out += "\\b"
+            elif c == 12:
+                out += "\\f"
+            else:
+                # other control characters as \u00XX with lowercase hex, like Python's json
+                var hx = "0123456789abcdef"
+                out += "\\u00" + String(hx[byte=c // 16:c // 16 + 1]) + String(hx[byte=c % 16:c % 16 + 1])
             start = i + 1
     out += String(s[byte=start:len(b)])
     return out + "\""
@@ -205,10 +213,23 @@ def _jend(s: String, i0: Int) -> Int:
         var i = i0 + 1
         while i < n:
             if Int(b[i]) == 92:
+                # strict JSON escapes only: \" \\ \/ \b \f \n \r \t \uXXXX
+                if i + 1 >= n:
+                    return -1
+                var e = Int(b[i + 1])
+                if e == 117:
+                    if _hex4(s, i + 2) < 0:
+                        return -1
+                    i += 6
+                    continue
+                if e != 34 and e != 92 and e != 47 and e != 98 and e != 102 and e != 110 and e != 114 and e != 116:
+                    return -1
                 i += 2
                 continue
             if Int(b[i]) == 34:
                 return i + 1
+            if Int(b[i]) < 32:
+                return -1  # raw control characters are not allowed inside JSON strings
             i += 1
         return -1
     if c == 123 or c == 91:
@@ -317,7 +338,7 @@ def _jisstr(raw: String) -> Bool:
     return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
 
 
-def _junq(raw: String) -> String:
+def _junq(raw: String) raises -> String:
     """JSON string literal -> text (handles the escapes for quote, backslash, slash, n and t)."""
     var b = raw.as_bytes()
     var out = String("")
@@ -331,14 +352,54 @@ def _junq(raw: String) -> String:
         if j >= n:
             break
         var c = _slice(raw, j + 1, j + 2)
+        if c == "u":
+            # \uXXXX, joining a surrogate pair into one code point (validated by _jend)
+            var cp = _hex4(raw, j + 2)
+            i = j + 6
+            if cp >= 0xD800 and cp <= 0xDBFF and i + 6 <= n and _slice(raw, i, i + 2) == "\\u":
+                var lo = _hex4(raw, i + 2)
+                if lo >= 0xDC00 and lo <= 0xDFFF:
+                    cp = 0x10000 + (cp - 0xD800) * 1024 + (lo - 0xDC00)
+                    i += 6
+            if cp >= 0xD800 and cp <= 0xDFFF:
+                raise Error("lone surrogate in JSON string")
+            out += chr(cp)
+            continue
         if c == "n":
             out += "\n"
         elif c == "t":
             out += "\t"
+        elif c == "r":
+            out += "\r"
+        elif c == "b":
+            out += chr(8)
+        elif c == "f":
+            out += chr(12)
         else:
             out += c
         i = j + 2
     return out
+
+
+def _hex4(s: String, at: Int) -> Int:
+    """Value of 4 hex digits at byte offset `at`, or -1."""
+    var b = s.as_bytes()
+    if at + 4 > len(b):
+        return -1
+    var v = 0
+    for k in range(4):
+        var c = Int(b[at + k])
+        var d = -1
+        if c >= 48 and c <= 57:
+            d = c - 48
+        elif c >= 97 and c <= 102:
+            d = c - 87
+        elif c >= 65 and c <= 70:
+            d = c - 55
+        if d < 0:
+            return -1
+        v = v * 16 + d
+    return v
 '''
 
 
@@ -528,7 +589,8 @@ def convert(src):
     conv.emit(0, "def handle(method: String, target: String, body: String) raises -> String:")
     conv.emit(1, "var qi = _find(target, \"?\", 0)")
     conv.emit(1, "var path = target if qi < 0 else _slice(target, 0, qi)")
-    conv.emit(1, "var qs = String(\"\") if qi < 0 else _slice(target, qi + 1, target.byte_length())")
+    if any(kind == "query" for _m, _s, ps, _h in infos for _n, _t, kind, _d in ps):
+        conv.emit(1, "var qs = String(\"\") if qi < 0 else _slice(target, qi + 1, target.byte_length())")
     conv.emit(1, "var segs = _split_path(path)")
     conv.emit(1, "var path_matched = False")
     for method, segs, params, hname in infos:

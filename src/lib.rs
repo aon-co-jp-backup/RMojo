@@ -468,6 +468,7 @@ fn cexpr(e: &Expr, sc: &mut Scope) -> R<E> {
                 "bool" => "bool",
                 "abs" => "abs",
                 "round" => "round",
+                "chr" => "chr",
                 // Mojo's string-to-number functions (used by tools/py2mojo output)
                 "atol" => "int",
                 "atof" => "float",
@@ -2451,6 +2452,14 @@ impl<'p> Vm<'p> {
                 Some(V::F(f)) => V::F(f.round_ties_even()),
                 Some(V::I(i)) => V::I(*i),
                 _ => return Err("TypeError: round() argument".into()),
+            },
+            // chr(code point) -> one-character string (Mojo and Python agree)
+            "chr" => match a.first() {
+                Some(V::I(i)) => {
+                    let c = u32::try_from(*i).ok().and_then(char::from_u32).ok_or("ValueError: chr() arg not in range(0x110000)")?;
+                    V::S(Rc::new(c.to_string()))
+                }
+                _ => return Err("TypeError: chr() argument".into()),
             },
             "len" => match a.first() {
                 Some(V::S(s)) => V::I(s.chars().count() as i64),

@@ -96,7 +96,7 @@ def _js(s: String) -> String:
     var start = 0
     for i in range(len(b)):
         var c = Int(b[i])
-        if c == 34 or c == 92 or c == 10 or c == 9 or c == 13:
+        if c == 34 or c == 92 or c < 32:
             out += String(s[byte=start:i])
             if c == 34:
                 out += "\\\""
@@ -106,8 +106,16 @@ def _js(s: String) -> String:
                 out += "\\n"
             elif c == 9:
                 out += "\\t"
-            else:
+            elif c == 13:
                 out += "\\r"
+            elif c == 8:
+                out += "\\b"
+            elif c == 12:
+                out += "\\f"
+            else:
+                # other control characters as \u00XX with lowercase hex, like Python's json
+                var hx = "0123456789abcdef"
+                out += "\\u00" + String(hx[byte=c // 16:c // 16 + 1]) + String(hx[byte=c % 16:c % 16 + 1])
             start = i + 1
     out += String(s[byte=start:len(b)])
     return out + "\""
