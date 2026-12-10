@@ -27,12 +27,24 @@ class League:
                 top = i
         return self.players[top].name
 
+    def bonus_all(self, pts: int):
+        # changes every element through the loop name
+        for p in self.players:
+            p.score += pts
+            if p.score > 12:
+                p.win(0)
+
     def award(self, name: str, pts: int):
         for i in range(len(self.players)):
             if self.players[i].name == name:
                 self.players[i].win(pts)
                 return
         raise KeyError("no player " + name)
+
+
+def season_end(lg: League):
+    for p in lg.players:
+        p.wins = 0
 
 
 team: list[Player] = []
@@ -46,6 +58,10 @@ total = 0
 for i in range(len(team)):
     total += team[i].score
 print("total", total, len(team))
+for p in team:
+    p.win(1)
+    p.name = p.name.upper()
+print(team[0].label(), team[1].label())
 
 lg = League("spring")
 lg.join("cy")
@@ -55,6 +71,10 @@ lg.award("di", 4)
 lg.award("ed", 9)
 lg.award("di", 6)
 print(lg.title, lg.best(), lg.players[1].label(), len(lg.players))
+lg.bonus_all(3)
+print(lg.players[0].label(), lg.players[1].label(), lg.players[2].label())
+season_end(lg)
+print(lg.players[1].label())
 try:
     lg.award("zz", 1)
 except Exception as err:

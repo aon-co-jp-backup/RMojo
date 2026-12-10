@@ -656,7 +656,10 @@ class Conv:
                 o, t = self.expr(it, env)
                 if t.startswith("list["):
                     env[s.target.id] = t[5:-1]
-                    self.emit(ind, "for %s in %s:" % (s.target.id, o))
+                    # an object element changed in the body: Python's loop name is the element itself, so iterate
+                    # by mutable reference (`for ref`) instead of Mojo's default read-only reference
+                    ref = t.startswith("list[cls:") and mutates_name(self, s.body, s.target.id, t[9:-1])
+                    self.emit(ind, "for %s%s in %s:" % ("ref " if ref else "", s.target.id, o))
                 elif t.startswith("dict["):
                     env[s.target.id] = t[5:-1].split(",")[0]
                     self.emit(ind, "for %s in %s.keys():" % (s.target.id, o))
@@ -717,6 +720,25 @@ class Conv:
 
 def is_self_attr(n):
     return isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"
+
+
+def mutates_name(conv, nodes, name, cls):
+    """Does the code change the object bound to `name` (of class cls): field writes, `.append` on a field, or a
+    `mut` method reached through fields/list items?"""
+    for b in nodes:
+        for x in ast.walk(b):
+            if isinstance(x, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+                for t in (x.targets if isinstance(x, ast.Assign) else [x.target]):
+                    if isinstance(t, (ast.Attribute, ast.Subscript)) and root_name(t) == name:
+                        return True
+            if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and root_name(x.func.value) == name:
+                if x.func.attr == "append" and not isinstance(x.func.value, ast.Name):
+                    return True
+                oc = chain_class(conv, x.func.value, cls)
+                m = conv.classes[oc]["methods"].get(x.func.attr) if oc else None
+                if m and m[2]:
+                    return True
+    return False
 
 
 def chain_class(conv, node, root_cls):
@@ -802,11 +824,17 @@ def collect_classes(tree, conv):
                 if not all(isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == t[4:] for v in inits):
                     raise Unsupported("object field %s.%s must be a new %s(...)" % (name, f, t[4:]))
     # methods that change self (directly, through an object field, or by calling such a method) take `mut self`
+    def selfish(d):  # "self" plus loop names over self's object lists (they are the elements themselves)
+        return {"self"} | {x.target.id for x in ast.walk(d) if isinstance(x, ast.For) and isinstance(x.target, ast.Name)
+                           and root_name(x.iter) == "self"}
     mut = {(c, m) for c, info in conv.classes.items() for m, d in info["defs"].items() if m != "__init__" and any(
         (isinstance(x, (ast.Assign, ast.AugAssign, ast.AnnAssign)) and any(
-            isinstance(t, (ast.Attribute, ast.Subscript)) and root_name(t) == "self"
+            isinstance(t, (ast.Attribute, ast.Subscript)) and root_name(t) in selfish(d)
             for t in (x.targets if isinstance(x, ast.Assign) else [x.target])))
-        or (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "append" and root_name(x.func.value) == "self")
+        or (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "append"
+            and not isinstance(x.func.value, ast.Name) and root_name(x.func.value) in selfish(d))
+        or (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "append"
+            and is_self_attr(x.func.value))
         for x in ast.walk(d))}
     changed = True
     while changed:
@@ -815,7 +843,16 @@ def collect_classes(tree, conv):
             for m, d in info["defs"].items():
                 if m == "__init__" or (c, m) in mut:
                     continue
+                loops = {x.target.id: x.iter for x in ast.walk(d) if isinstance(x, ast.For) and isinstance(x.target, ast.Name)
+                         and root_name(x.iter) == "self"}
                 for x in ast.walk(d):
+                    if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and root_name(x.func.value) in loops:
+                        lt = conv.classes[c]["fields"].get(loops[root_name(x.func.value)].attr, "") if isinstance(loops[root_name(x.func.value)], ast.Attribute) else ""
+                        oc = chain_class(conv, x.func.value, lt[9:-1]) if lt.startswith("list[cls:") else None
+                        if oc and (oc, x.func.attr) in mut:
+                            mut.add((c, m))
+                            changed = True
+                            break
                     if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and root_name(x.func.value) == "self":
                         oc = chain_class(conv, x.func.value, c)
                         if oc and (oc, x.func.attr) in mut:
@@ -924,6 +961,12 @@ def object_param_mutations(tree, conv):
                     m = conv.classes[oc]["methods"].get(x.func.attr) if oc else None
                     if (m and m[2]) or x.func.attr == "append":
                         hit.add(objs[r])
+                if isinstance(x, ast.For) and isinstance(x.target, ast.Name) and isinstance(x.iter, ast.Attribute) \
+                        and isinstance(x.iter.value, ast.Name) and x.iter.value.id in objs:
+                    # `for e in p.items:` changing e changes p (the loop name is the element itself)
+                    lt = conv.classes[pts[objs[x.iter.value.id]][4:]]["fields"].get(x.iter.attr, "")
+                    if lt.startswith("list[cls:") and mutates_name(conv, x.body, x.target.id, lt[9:-1]):
+                        hit.add(objs[x.iter.value.id])
                 if isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id in conv.fmut:
                     for i, a in enumerate(x.args):
                         if isinstance(a, ast.Name) and a.id in objs and i in conv.fmut[x.func.id]:

@@ -71,12 +71,23 @@ struct League:
                 top = i
         return self.players[top].name
 
+    def bonus_all(mut self, pts: Int) raises:
+        for ref p in self.players:
+            p.score += pts
+            if (p.score > 12):
+                p.win(0)
+
     def award(mut self, name: String, pts: Int) raises:
         for i in range(len(self.players)):
             if (self.players[i].name == name):
                 self.players[i].win(pts)
                 return
         raise Error(_repr_s((String("no player ") + name)))
+
+
+def season_end(mut lg: League) raises:
+    for ref p in lg.players:
+        p.wins = 0
 
 
 def main() raises:
@@ -91,6 +102,10 @@ def main() raises:
     for i in range(len(team)):
         total += team[i].score
     print(String("total"), total, len(team))
+    for ref p in team:
+        p.win(1)
+        p.name = p.name.upper()
+    print(team[0].label(), team[1].label())
     var lg = League(String("spring"))
     lg.join(String("cy"))
     lg.join(String("di"))
@@ -99,6 +114,10 @@ def main() raises:
     lg.award(String("ed"), 9)
     lg.award(String("di"), 6)
     print(lg.title, lg.best(), lg.players[1].label(), len(lg.players))
+    lg.bonus_all(3)
+    print(lg.players[0].label(), lg.players[1].label(), lg.players[2].label())
+    season_end(lg)
+    print(lg.players[1].label())
     try:
         lg.award(String("zz"), 1)
     except _err:

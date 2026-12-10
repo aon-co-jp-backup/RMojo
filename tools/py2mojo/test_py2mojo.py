@@ -71,6 +71,9 @@ class Refuses(unittest.TestCase):
         # lists of objects: only new instances go in, no element leaves, no list of objects crosses a function
         out = py2mojo.convert(cls + "ps: list[P] = []\nps.append(P(1))\nps[0].x += 1\nprint(ps[0].x)\n")
         self.assertIn("struct P(Copyable, Movable):", out)
+        out = py2mojo.convert(cls + "ps: list[P] = []\nps.append(P(1))\nfor p in ps:\n    print(p.x)\nfor q in ps:\n    q.x += 1\n")
+        self.assertIn("for p in ps:", out)       # read-only: Mojo's default reference
+        self.assertIn("for ref q in ps:", out)   # changed: the element itself, as in Python
         self.bad(cls + "ps: list[P] = []\np = P(1)\nps.append(p)\n")
         self.bad(cls + "ps: list[P] = []\nps.append(P(1))\nq = ps[0]\n")
         self.bad(cls + "def f(ps: list[P]) -> int:\n    return len(ps)\n")

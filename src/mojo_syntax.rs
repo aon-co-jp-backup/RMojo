@@ -331,6 +331,9 @@ pub fn to_python(src: &str) -> Result<String, String> {
             }
         } else if let Some(rest) = t.strip_prefix("alias ") {
             line = rest.to_string();
+        } else if let Some(rest) = t.strip_prefix("for ref ") {
+            // `for ref x in xs:` iterates by mutable reference; RMojo's loop names already are the elements
+            line = format!("for {rest}");
         }
         out.push(format!("{ind}{}", map_type_words(&strip_params(&rewrite_ctors(&mojo_spellings(&line)), false))));
     }
@@ -372,6 +375,7 @@ mod tests {
         assert_eq!(to_python("x = s[byte=_f(s, k):_f(s, k + 1)]").unwrap(), "x = s.byte_slice(_f(s, k), _f(s, k + 1))");
         assert_eq!(to_python("x = s[byte=i]").unwrap(), "x = s.byte_at(i)");
         assert_eq!(to_python("    return out^").unwrap(), "    return out");
+        assert_eq!(to_python("    for ref p in self.ps:").unwrap(), "    for p in self.ps:");
         assert_eq!(to_python("print(\"x^ [byte=1]\", a ^ b)").unwrap(), "print(\"x^ [byte=1]\", a ^ b)");
     }
     #[test]
