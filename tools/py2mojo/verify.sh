@@ -4,6 +4,7 @@
 # usage: bash verify.sh [name...]   (default: every samples/*.py)
 #   samples/api_*.py are FastAPI/RFastAPI apps (reference: /root/fa-venv with fastapi+httpx),
 #   other samples are plain Python (reference: python3).
+#   RFASTAPI_PY: dir holding the real rfastapi package + built rfastapi_cext (default /root/rfa/python).
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/samples"
 names=("$@")
@@ -12,7 +13,7 @@ fail=0
 for n in "${names[@]}"; do
   if [[ $n == api_* ]]; then
     python3 "$here/fastapi2mojo.py" "$n.py" "/tmp/p2m_$n.mojo" || { echo "TODO $n"; fail=1; continue; }
-    /root/fa-venv/bin/python -W ignore "$here/ref_fastapi.py" "$n.py" > "/tmp/p2m_py_$n.txt"
+    PYTHONPATH="${RFASTAPI_PY:-/root/rfa/python}" /root/fa-venv/bin/python -W ignore "$here/ref_fastapi.py" "$n.py" > "/tmp/p2m_py_$n.txt"
   else
     python3 "$here/py2mojo.py" "$n.py" "/tmp/p2m_$n.mojo" || { echo "TODO $n"; fail=1; continue; }
     python3 "$n.py" > "/tmp/p2m_py_$n.txt"

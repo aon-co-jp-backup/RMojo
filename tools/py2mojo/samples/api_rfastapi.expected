@@ -7,3 +7,11 @@ GET /fizz?upto=16&sep=; 200 {"upto":16,"text":"1;2;Fizz;4;Buzz;Fizz;7;8;Fizz;Buz
 PUT /echo/hi?times=4 200 {"word":"HI","squares":[0,1,4,9],"quoted":"say \"hi\""}
 GET /echo/hi 405 {"detail":"Method Not Allowed"}
 PUT /echo 404 {"detail":"Not Found"}
+GET /e 200 {"tag":"none"}
+GET /e?tag=hot 200 {"tag":"hot"}
+GET /b/7 200 {"r":"b","k":7}
+GET /b/x 422
+DELETE /d/z 200 {"deleted":"z"}
+GET /d/z 405 {"detail":"Method Not Allowed"}
+GET /c 200 {"r":"c"}
+GET /zz 404 {"detail":"Not Found"}

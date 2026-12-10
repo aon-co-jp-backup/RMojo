@@ -172,6 +172,26 @@ def h_echo(word: String, times: Int) raises -> String:
     return String("200 {") + String("\"word\":") + _js(word.upper()) + String(",") + String("\"squares\":") + _jli(nums) + String(",") + String("\"quoted\":") + _js(((String("say \"") + word) + String("\""))) + String("}")
 
 
+def h_r_a() raises -> String:
+    return String("200 {") + String("\"r\":") + _js(String("a")) + String("}")
+
+
+def h_r_b(k: Int) raises -> String:
+    return String("200 {") + String("\"r\":") + _js(String("b")) + String(",") + String("\"k\":") + String(k) + String("}")
+
+
+def h_r_c() raises -> String:
+    return String("200 {") + String("\"r\":") + _js(String("c")) + String("}")
+
+
+def h_r_d(name: String) raises -> String:
+    return String("200 {") + String("\"deleted\":") + _js(name) + String("}")
+
+
+def h_r_e(tag: String) raises -> String:
+    return String("200 {") + String("\"tag\":") + _js(tag) + String("}")
+
+
 def handle(method: String, target: String, body: String) raises -> String:
     var qi = _find(target, "?", 0)
     var path = target if qi < 0 else _slice(target, 0, qi)
@@ -201,6 +221,31 @@ def handle(method: String, target: String, body: String) raises -> String:
             if not _is_int(a_times):
                 return String("422")
             return h_echo(a_word, atol(a_times))
+    if len(segs) == 1 and segs[0] == "a":
+        path_matched = True
+        if method == "GET":
+            return h_r_a()
+    if len(segs) == 2 and segs[0] == "b":
+        path_matched = True
+        if method == "GET":
+            var a_k = segs[1]
+            if not _is_int(a_k):
+                return String("422")
+            return h_r_b(atol(a_k))
+    if len(segs) == 1 and segs[0] == "c":
+        path_matched = True
+        if method == "GET":
+            return h_r_c()
+    if len(segs) == 2 and segs[0] == "d":
+        path_matched = True
+        if method == "DELETE":
+            var a_name = segs[1]
+            return h_r_d(a_name)
+    if len(segs) == 1 and segs[0] == "e":
+        path_matched = True
+        if method == "GET":
+            var a_tag = (_qget(qs, "tag") if _qhas(qs, "tag") else String("none"))
+            return h_r_e(a_tag)
     if path_matched:
         return String("405 {\"detail\":\"Method Not Allowed\"}")
     return String("404 {\"detail\":\"Not Found\"}")
@@ -216,3 +261,11 @@ def main() raises:
     print("PUT /echo/hi?times=4", handle("PUT", "/echo/hi?times=4", ""))
     print("GET /echo/hi", handle("GET", "/echo/hi", ""))
     print("PUT /echo", handle("PUT", "/echo", ""))
+    print("GET /e", handle("GET", "/e", ""))
+    print("GET /e?tag=hot", handle("GET", "/e?tag=hot", ""))
+    print("GET /b/7", handle("GET", "/b/7", ""))
+    print("GET /b/x", handle("GET", "/b/x", ""))
+    print("DELETE /d/z", handle("DELETE", "/d/z", ""))
+    print("GET /d/z", handle("GET", "/d/z", ""))
+    print("GET /c", handle("GET", "/c", ""))
+    print("GET /zz", handle("GET", "/zz", ""))

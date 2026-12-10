@@ -1,4 +1,5 @@
-from rfastapi import FastAPI, HTTPException
+import rfastapi
+from fastapi import FastAPI, HTTPException
 
 app = FastAPI()
 
@@ -43,6 +44,35 @@ def echo(word: str, times: int = 2):
     return {"word": word.upper(), "squares": nums, "quoted": "say \"" + word + "\""}
 
 
+@app.get("/a")
+def r_a():
+    return {"r": "a"}
+
+
+@app.get("/b/{k}")
+def r_b(k: int):
+    return {"r": "b", "k": k}
+
+
+@app.get("/c")
+def r_c():
+    return {"r": "c"}
+
+
+@app.delete("/d/{name}")
+def r_d(name: str):
+    return {"deleted": name}
+
+
+@app.get("/e")
+def r_e(tag: str = "none"):
+    return {"tag": tag}
+
+
+# RFastAPI: speeds up route lookup only; responses stay FastAPI's (needs 8+ routes to take effect)
+rfastapi.accelerate(app)
+
+
 REQUESTS = [
     ("GET", "/fizz/15"),
     ("GET", "/fizz/9"),
@@ -53,4 +83,12 @@ REQUESTS = [
     ("PUT", "/echo/hi?times=4"),
     ("GET", "/echo/hi"),
     ("PUT", "/echo"),
+    ("GET", "/e"),
+    ("GET", "/e?tag=hot"),
+    ("GET", "/b/7"),
+    ("GET", "/b/x"),
+    ("DELETE", "/d/z"),
+    ("GET", "/d/z"),
+    ("GET", "/c"),
+    ("GET", "/zz"),
 ]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FastAPI / RFastAPI の経路処理 (GET 等の @app.<method> 関数) を Mojo へ変換する。
 
-Converts the routing of a small FastAPI (or RFastAPI: `from rfastapi import FastAPI`) app into one Mojo file:
+Converts the routing of a small FastAPI (or a FastAPI app sped up by RFastAPI: `rfastapi.accelerate(app)`; the older `from rfastapi import FastAPI` shape is still read) app into one Mojo file:
   - each `@app.get/post/put/delete/patch("/path/{param}")` handler becomes a Mojo function returning the JSON body
   - `handle(method, target) -> String` does what FastAPI's router does for these routes and returns "STATUS BODY":
     literal/`{param}` segments, typed path params (int/str; a bad int gives 422), query params
@@ -384,6 +384,8 @@ def convert(src):
                 continue
             if mod == "pydantic" and names <= {"BaseModel"}:
                 continue
+            if mod is None and names == {"rfastapi"} and not s.names[0].asname:
+                continue  # real RFastAPI: `import rfastapi` + `rfastapi.accelerate(app)`
             raise Unsupported("import %s" % ast.unparse(s))
         if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
             name = s.targets[0].id
@@ -411,6 +413,9 @@ def convert(src):
         if isinstance(s, ast.If) and ast.unparse(s.test) == "__name__ == '__main__'":
             continue
         if isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant):
+            continue
+        if isinstance(s, ast.Expr) and ast.unparse(s.value) == "rfastapi.accelerate(app)":
+            # accelerate only narrows route candidates; RFastAPI's equivalence tests keep status/body identical
             continue
         if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
             r = route_of(s)

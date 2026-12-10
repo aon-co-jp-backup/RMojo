@@ -20,6 +20,9 @@ spec = importlib.util.spec_from_file_location("app_under_test", path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 client = TestClient(mod.app)
+if "rfastapi.accelerate" in src:
+    import rfastapi
+    sys.stderr.write("rfastapi backend: %s\n" % rfastapi.backend())
 for req in mod.REQUESTS:
     method, target, sent = (tuple(req) + ("",))[:3]
     if sent:
@@ -29,3 +32,5 @@ for req in mod.REQUESTS:
     body = "" if r.status_code == 422 else " " + r.text
     shown = "%s %s" % (method, target) + (" " + sent if sent else "")
     print("%s %d%s" % (shown, r.status_code, body))
+if "rfastapi.accelerate" in src:
+    sys.stderr.write("rfastapi accelerated: %s\n" % (getattr(mod.app.router, "_rfastapi_state", None) is not None))
