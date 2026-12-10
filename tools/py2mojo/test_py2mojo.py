@@ -69,6 +69,9 @@ class Refuses(unittest.TestCase):
         # list fields, an int default on a float field, and two body models are not supported
         for src in ("class M(BaseModel):\n    x: list[int]\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
                     "class M(BaseModel):\n    x: float = 1\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
+                    # a nested model used as a whole, and a nested model with a default
+                    "class G(BaseModel):\n    x: int\nclass M(BaseModel):\n    g: G\n@app.post('/m')\ndef m(b: M):\n    return {'g': b.g}\n",
+                    "class G(BaseModel):\n    x: int = 1\nclass M(BaseModel):\n    g: G = G()\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
                     "class M(BaseModel):\n    x: int\n@app.post('/m')\ndef m(a: M, b: M):\n    return {'x': 1}\n",
                     "class M(BaseModel):\n    x: int\n@app.post('/m')\ndef m(b: M):\n    return {'y': b.y}\n"):
             with self.assertRaises(Unsupported):

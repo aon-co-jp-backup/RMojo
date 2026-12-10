@@ -292,6 +292,43 @@ def _is_num(s: String) -> Bool:
     return i == n
 
 
+def _lax_num(raw: String, want_int: Bool) raises -> String:
+    """pydantic lax-mode number: the normalized digits, or "!bad"."""
+    if raw == "true":
+        return String("1")
+    if raw == "false":
+        return String("0")
+    var u = raw
+    if _jisstr(raw):
+        var t = _junq(raw)
+        var b = t.as_bytes()
+        var a = 0
+        var z = len(b)
+        while a < z and (Int(b[a]) == 32 or Int(b[a]) == 9 or Int(b[a]) == 10 or Int(b[a]) == 13):
+            a += 1
+        while z > a and (Int(b[z - 1]) == 32 or Int(b[z - 1]) == 9 or Int(b[z - 1]) == 10 or Int(b[z - 1]) == 13):
+            z -= 1
+        # an underscore is allowed only between two digits (as in Python's int()/float())
+        u = String("")
+        for k in range(a, z):
+            var c = Int(b[k])
+            if c >= 128:
+                return String("!bad")
+            if c == 95:
+                if k == a or k + 1 >= z or Int(b[k - 1]) < 48 or Int(b[k - 1]) > 57 or Int(b[k + 1]) < 48 or Int(b[k + 1]) > 57:
+                    return String("!bad")
+                continue
+            u += String(t[byte=k:k + 1])
+    if not _is_num(u):
+        return String("!bad")
+    if not want_int or _is_int(u):
+        return u
+    var f = atof(u)
+    if f != Float64(Int(f)) or f > 9007199254740992.0 or f < -9007199254740992.0:
+        return String("!bad")
+    return String(Int(f))
+
+
 def _jisstr(raw: String) -> Bool:
     return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
 

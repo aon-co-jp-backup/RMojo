@@ -1,0 +1,13 @@
+POST /users {"name": "ann", "age": 30, "home": {"city": "Tokyo", "geo": {"lat": 35.68}}} 200 {"name":"ann","where":"Tokyo/000","lat":35.68,"lng":0.0,"vip":false,"next_age":31}
+POST /users {"name": "bob", "age": "41", "vip": true, "home": {"zip": "123", "city": "Osaka", "geo": {"lng": 135.5, "lat": 34.69}}} 200 {"name":"bob","where":"Osaka/123","lat":34.69,"lng":135.5,"vip":true,"next_age":42}
+POST /users {"home": {"geo": {"lat": 1, "extra": [1, {"x": 2}]}, "city": "\u4eac\u90fd"}, "age": 5, "name": "c"} 200 {"name":"c","where":"京都/000","lat":1.0,"lng":0.0,"vip":false,"next_age":6}
+POST /users {"name": "neg", "age": -1, "home": {"city": "x", "geo": {"lat": 0}}} 400 {"detail":"bad age"}
+POST /users {"name": "nohome", "age": 1} 422
+POST /users {"name": "nullhome", "age": 1, "home": null} 422
+POST /users {"name": "numhome", "age": 1, "home": 5} 422
+POST /users {"name": "arrhome", "age": 1, "home": [1]} 422
+POST /users {"name": "nogeo", "age": 1, "home": {"city": "x"}} 422
+POST /users {"name": "badlat", "age": 1, "home": {"city": "x", "geo": {"lat": "n"}}} 422
+POST /users {"name": "nocity", "age": 1, "home": {"geo": {"lat": 2}}} 422
+POST /users {"name": "broken", "age": 1, "home": {"city": "x", "geo": {"lat": 2} 422
+GET /users 405 {"detail":"Method Not Allowed"}

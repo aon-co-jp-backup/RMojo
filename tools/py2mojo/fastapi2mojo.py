@@ -334,6 +334,43 @@ def _is_num(s: String) -> Bool:
     return i == n
 
 
+def _lax_num(raw: String, want_int: Bool) raises -> String:
+    """pydantic lax-mode number: the normalized digits, or "!bad"."""
+    if raw == "true":
+        return String("1")
+    if raw == "false":
+        return String("0")
+    var u = raw
+    if _jisstr(raw):
+        var t = _junq(raw)
+        var b = t.as_bytes()
+        var a = 0
+        var z = len(b)
+        while a < z and (Int(b[a]) == 32 or Int(b[a]) == 9 or Int(b[a]) == 10 or Int(b[a]) == 13):
+            a += 1
+        while z > a and (Int(b[z - 1]) == 32 or Int(b[z - 1]) == 9 or Int(b[z - 1]) == 10 or Int(b[z - 1]) == 13):
+            z -= 1
+        # an underscore is allowed only between two digits (as in Python's int()/float())
+        u = String("")
+        for k in range(a, z):
+            var c = Int(b[k])
+            if c >= 128:
+                return String("!bad")
+            if c == 95:
+                if k == a or k + 1 >= z or Int(b[k - 1]) < 48 or Int(b[k - 1]) > 57 or Int(b[k + 1]) < 48 or Int(b[k + 1]) > 57:
+                    return String("!bad")
+                continue
+            u += String(t[byte=k:k + 1])
+    if not _is_num(u):
+        return String("!bad")
+    if not want_int or _is_int(u):
+        return u
+    var f = atof(u)
+    if f != Float64(Int(f)) or f > 9007199254740992.0 or f < -9007199254740992.0:
+        return String("!bad")
+    return String(Int(f))
+
+
 def _jisstr(raw: String) -> Bool:
     return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
 
@@ -410,11 +447,19 @@ class RouteConv(Conv):
     body_vars = {}  # handler parameter bound to a BaseModel -> {field: type}
 
     def expr(self, n, env, want=None):
-        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id in self.body_vars:
-            fields = self.body_vars[n.value.id]
-            if n.attr not in fields:
-                raise Unsupported("unknown field %s.%s" % (n.value.id, n.attr))
-            return "%s__%s" % (n.value.id, n.attr), fields[n.attr]
+        if isinstance(n, ast.Attribute):
+            attrs, base = [], n
+            while isinstance(base, ast.Attribute):
+                attrs.insert(0, base.attr)
+                base = base.value
+            if isinstance(base, ast.Name) and base.id in self.body_vars:
+                fields = self.body_vars[base.id]
+                key = "__".join(attrs)
+                if key in fields:
+                    return "%s__%s" % (base.id, key), fields[key]
+                if any(f.startswith(key + "__") for f in fields):
+                    raise Unsupported("nested model %s.%s used as a whole (only its fields)" % (base.id, ".".join(attrs)))
+                raise Unsupported("unknown field %s.%s" % (base.id, ".".join(attrs)))
         if isinstance(n, ast.Name) and n.id in self.body_vars:
             raise Unsupported("model object %s used as a whole (only its fields)" % n.id)
         return super().expr(n, env, want)
@@ -494,6 +539,14 @@ def convert(src):
                     continue
                 if not (isinstance(f, ast.AnnAssign) and isinstance(f.target, ast.Name)):
                     raise Unsupported("model %s: only annotated fields" % s.name)
+                if "__" in f.target.id:
+                    raise Unsupported("model field name with '__': %s.%s" % (s.name, f.target.id))
+                if isinstance(f.annotation, ast.Name) and f.annotation.id in models:
+                    # nested model: flattened into <field>__<subfield>; the JSON is looked up level by level
+                    if f.value is not None:
+                        raise Unsupported("default of nested model field %s.%s" % (s.name, f.target.id))
+                    fields += [("%s__%s" % (f.target.id, sf), st, sd) for sf, st, sd in models[f.annotation.id]]
+                    continue
                 ft = ann_type(f.annotation)
                 if ft not in ("int", "float", "str", "bool"):
                     raise Unsupported("model field %s.%s (int/float/str/bool only)" % (s.name, f.target.id))
@@ -606,9 +659,21 @@ def convert(src):
             if kind == "body":
                 # pydantic (lax mode) as far as these samples need: int accepts a JSON integer or a quoted integer,
                 # str only a JSON string, bool only true/false; unknown keys are ignored; anything else is 422
+                opened = set()
                 for f, ft, fd in models[t]:
                     v = "a_%s__%s" % (name, f)
-                    conv.emit(3, "var r_%s__%s = _jfield(body, %s)" % (name, f, q(f)))
+                    parts = f.split("__")
+                    src = "body"
+                    for k in range(1, len(parts)):
+                        pkey = "__".join(parts[:k])
+                        if pkey not in opened:
+                            # a nested model is required: missing, null, a non-object or malformed is 422
+                            opened.add(pkey)
+                            conv.emit(3, "var o_%s__%s = _jfield(%s, %s)" % (name, pkey, src, q(parts[k - 1])))
+                            conv.emit(3, "if o_%s__%s == \"!invalid\" or o_%s__%s == \"!missing\":" % (name, pkey, name, pkey))
+                            conv.emit(4, "return String(\"422\")")
+                        src = "o_%s__%s" % (name, pkey)
+                    conv.emit(3, "var r_%s__%s = _jfield(%s, %s)" % (name, f, src, q(parts[-1])))
                     raw = "r_%s__%s" % (name, f)
                     conv.emit(3, "if %s == \"!invalid\":" % raw)
                     conv.emit(4, "return String(\"422\")")
@@ -621,17 +686,13 @@ def convert(src):
                             "bool": ("True" if fd.value else "False") if fd is not None and ft == "bool" else "False"}[ft]
                     conv.emit(3, "var %s = %s" % (v, dflt))
                     conv.emit(3, "if %s != \"!missing\":" % raw)
-                    if ft == "int":
-                        conv.emit(4, "var u = _junq(%s) if _jisstr(%s) else %s" % (raw, raw, raw))
-                        conv.emit(4, "if not _is_int(u):")
+                    if ft in ("int", "float"):
+                        # pydantic lax mode (measured): numbers, true/false, quoted numbers with surrounding
+                        # spaces or digit-separating underscores; an int also takes a whole float such as 3.0 or 1e2
+                        conv.emit(4, "var u = _lax_num(%s, %s)" % (raw, "True" if ft == "int" else "False"))
+                        conv.emit(4, "if u == \"!bad\":")
                         conv.emit(5, "return String(\"422\")")
-                        conv.emit(4, "%s = atol(u)" % v)
-                    elif ft == "float":
-                        # a JSON number, or a quoted one (pydantic lax mode; only the strict JSON number form here)
-                        conv.emit(4, "var u = _junq(%s) if _jisstr(%s) else %s" % (raw, raw, raw))
-                        conv.emit(4, "if not _is_num(u):")
-                        conv.emit(5, "return String(\"422\")")
-                        conv.emit(4, "%s = atof(u)" % v)
+                        conv.emit(4, "%s = %s(u)" % (v, "atol" if ft == "int" else "atof"))
                     elif ft == "str":
                         conv.emit(4, "if not _jisstr(%s):" % raw)
                         conv.emit(5, "return String(\"422\")")

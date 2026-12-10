@@ -283,6 +283,43 @@ def _is_num(s: String) -> Bool:
     return i == n
 
 
+def _lax_num(raw: String, want_int: Bool) raises -> String:
+    """pydantic lax-mode number: the normalized digits, or "!bad"."""
+    if raw == "true":
+        return String("1")
+    if raw == "false":
+        return String("0")
+    var u = raw
+    if _jisstr(raw):
+        var t = _junq(raw)
+        var b = t.as_bytes()
+        var a = 0
+        var z = len(b)
+        while a < z and (Int(b[a]) == 32 or Int(b[a]) == 9 or Int(b[a]) == 10 or Int(b[a]) == 13):
+            a += 1
+        while z > a and (Int(b[z - 1]) == 32 or Int(b[z - 1]) == 9 or Int(b[z - 1]) == 10 or Int(b[z - 1]) == 13):
+            z -= 1
+        # an underscore is allowed only between two digits (as in Python's int()/float())
+        u = String("")
+        for k in range(a, z):
+            var c = Int(b[k])
+            if c >= 128:
+                return String("!bad")
+            if c == 95:
+                if k == a or k + 1 >= z or Int(b[k - 1]) < 48 or Int(b[k - 1]) > 57 or Int(b[k + 1]) < 48 or Int(b[k + 1]) > 57:
+                    return String("!bad")
+                continue
+            u += String(t[byte=k:k + 1])
+    if not _is_num(u):
+        return String("!bad")
+    if not want_int or _is_int(u):
+        return u
+    var f = atof(u)
+    if f != Float64(Int(f)) or f > 9007199254740992.0 or f < -9007199254740992.0:
+        return String("!bad")
+    return String(Int(f))
+
+
 def _jisstr(raw: String) -> Bool:
     return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
 
@@ -389,8 +426,8 @@ def handle(method: String, target: String, body: String) raises -> String:
                 return String("422")
             var a_order__price = 0.0
             if r_order__price != "!missing":
-                var u = _junq(r_order__price) if _jisstr(r_order__price) else r_order__price
-                if not _is_num(u):
+                var u = _lax_num(r_order__price, False)
+                if u == "!bad":
                     return String("422")
                 a_order__price = atof(u)
             var r_order__qty = _jfield(body, "qty")
@@ -398,8 +435,8 @@ def handle(method: String, target: String, body: String) raises -> String:
                 return String("422")
             var a_order__qty = 1
             if r_order__qty != "!missing":
-                var u = _junq(r_order__qty) if _jisstr(r_order__qty) else r_order__qty
-                if not _is_int(u):
+                var u = _lax_num(r_order__qty, True)
+                if u == "!bad":
                     return String("422")
                 a_order__qty = atol(u)
             var r_order__rate = _jfield(body, "rate")
@@ -407,8 +444,8 @@ def handle(method: String, target: String, body: String) raises -> String:
                 return String("422")
             var a_order__rate = 0.1
             if r_order__rate != "!missing":
-                var u = _junq(r_order__rate) if _jisstr(r_order__rate) else r_order__rate
-                if not _is_num(u):
+                var u = _lax_num(r_order__rate, False)
+                if u == "!bad":
                     return String("422")
                 a_order__rate = atof(u)
             return h_create_order(a_order__item, a_order__price, a_order__qty, a_order__rate)
@@ -441,4 +478,14 @@ def main() raises:
     print("POST /orders {\"item\": \"bad3\", \"price\": [1.5]}", handle("POST", "/orders", "{\"item\": \"bad3\", \"price\": [1.5]}"))
     print("POST /orders {\"item\": \"miss\"}", handle("POST", "/orders", "{\"item\": \"miss\"}"))
     print("POST /orders {\"item\": \"nul\", \"price\": null}", handle("POST", "/orders", "{\"item\": \"nul\", \"price\": null}"))
+    print("POST /orders {\"item\": \"t\", \"price\": true}", handle("POST", "/orders", "{\"item\": \"t\", \"price\": true}"))
+    print("POST /orders {\"item\": \"sp\", \"price\": \" 2.5 \", \"qty\": \" 4 \"}", handle("POST", "/orders", "{\"item\": \"sp\", \"price\": \" 2.5 \", \"qty\": \" 4 \"}"))
+    print("POST /orders {\"item\": \"us\", \"price\": \"1_0.5\", \"qty\": \"1_0\"}", handle("POST", "/orders", "{\"item\": \"us\", \"price\": \"1_0.5\", \"qty\": \"1_0\"}"))
+    print("POST /orders {\"item\": \"us2\", \"price\": \"1__0\"}", handle("POST", "/orders", "{\"item\": \"us2\", \"price\": \"1__0\"}"))
+    print("POST /orders {\"item\": \"w\", \"price\": 1, \"qty\": 3.0}", handle("POST", "/orders", "{\"item\": \"w\", \"price\": 1, \"qty\": 3.0}"))
+    print("POST /orders {\"item\": \"w2\", \"price\": 1, \"qty\": \"2.0\"}", handle("POST", "/orders", "{\"item\": \"w2\", \"price\": 1, \"qty\": \"2.0\"}"))
+    print("POST /orders {\"item\": \"w3\", \"price\": 1, \"qty\": 1e2}", handle("POST", "/orders", "{\"item\": \"w3\", \"price\": 1, \"qty\": 1e2}"))
+    print("POST /orders {\"item\": \"frac\", \"price\": 1, \"qty\": 2.5}", handle("POST", "/orders", "{\"item\": \"frac\", \"price\": 1, \"qty\": 2.5}"))
+    print("POST /orders {\"item\": \"qt\", \"price\": 1, \"qty\": true}", handle("POST", "/orders", "{\"item\": \"qt\", \"price\": 1, \"qty\": true}"))
+    print("POST /orders {\"item\": \"jp\", \"price\": 1, \"qty\": \"日\"}", handle("POST", "/orders", "{\"item\": \"jp\", \"price\": 1, \"qty\": \"日\"}"))
     print("GET /scale/4", handle("GET", "/scale/4", ""))
