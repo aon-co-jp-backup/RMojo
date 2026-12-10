@@ -86,6 +86,14 @@ class Refuses(unittest.TestCase):
         self.assertIn("not a.__eq__(b)", py2mojo.convert(eq + "a = P(1)\nb = P(1)\nprint(a != b)\n"))
         self.bad(eq + "a = P(1)\nb = P(1)\nprint(a < b)\n")
         self.bad(cls + "a = P(1)\nprint(len(a))\n")
+        # inheritance is flattened; anything that would need dynamic dispatch is refused
+        base = "class A:\n    def __init__(self, x: int):\n        self.x = x\n    def f(self) -> int:\n        return 1\n" \
+               "class B(A):\n    def f(self) -> int:\n        return 2\n"
+        self.assertIn("struct B", py2mojo.convert(base + "b = B(1)\nprint(b.f(), b.x)\n"))
+        for tail in ("def g(a: A) -> int:\n    return a.f()\nprint(g(B(1)))\n", "xs: list[A] = []\nxs.append(B(1))\n",
+                     "a: A = B(1)\nprint(a.f())\n",
+                     "class C(A):\n    def f(self) -> int:\n        return super().f()\n"):
+            self.bad(base + tail)
         self.bad("class L:\n    def __init__(self):\n        self.xs: list[int] = []\nl = L()\nys = l.xs\n")
 
     def test_unannotated_param(self):

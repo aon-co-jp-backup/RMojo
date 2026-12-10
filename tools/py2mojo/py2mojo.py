@@ -487,6 +487,9 @@ class Conv:
             return self.comprehension(ind, target, value_node, env, declare)
         v, t = self.copy_expr(value_node, env, want)
         no_int_for_float(t, want, target)
+        if want and (want.startswith("cls:") or t.startswith("cls:")) and want != t:
+            # a subclass object under a base-class name would call the subclass's methods in Python
+            raise Unsupported("%s annotated %s but given %s" % (target, want[4:] if want.startswith("cls:") else want, t))
         if self.pending_dict is not None:
             ks, vs, t = self.pending_dict
             self.emit(ind, "%s%s = %s()" % ("var " if declare else "", target, mojo_type(t)))
@@ -1023,8 +1026,67 @@ def object_param_mutations(tree, conv):
                 changed = True
 
 
+def is_super_call(n, attr):
+    return (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == attr
+            and isinstance(n.func.value, ast.Call) and isinstance(n.func.value.func, ast.Name)
+            and n.func.value.func.id == "super" and not n.func.value.args)
+
+
+def flatten_inheritance(tree):
+    """Mojo structs have no inheritance, so a subclass becomes a standalone struct: the parent's methods are copied in
+    (the subclass's own definitions win) and `super().__init__(a, b)` is replaced by the parent's __init__ body with its
+    parameters substituted. Calls are resolved statically, which matches Python only while no Base-typed name holds a
+    subclass object; such mixes are type errors in Mojo (never silently converted) and lists only take new instances
+    of their exact element class."""
+    import copy
+    classes = {}
+    for s in tree.body:
+        if not isinstance(s, ast.ClassDef):
+            continue
+        if s.bases:
+            if len(s.bases) != 1 or not isinstance(s.bases[0], ast.Name) or s.bases[0].id not in classes or s.keywords:
+                raise Unsupported("class %s: only one base class defined earlier in the file" % s.name)
+            parent = classes[s.bases[0].id]
+            own = {m.name for m in s.body if isinstance(m, ast.FunctionDef)}
+            ok = {id(c.func.value) for m in s.body if isinstance(m, ast.FunctionDef) and m.name == "__init__"
+                  for st in m.body if isinstance(st, ast.Expr) and is_super_call(st.value, "__init__")
+                  for c in [st.value]}
+            for x in ast.walk(s):
+                if isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id == "super" and id(x) not in ok:
+                    raise Unsupported("super() other than a top-level super().__init__(...) in %s.__init__" % s.name)
+            pinit = next((m for m in parent.body if isinstance(m, ast.FunctionDef) and m.name == "__init__"), None)
+            for m in s.body:
+                if isinstance(m, ast.FunctionDef) and m.name == "__init__":
+                    body = []
+                    for st in m.body:
+                        if isinstance(st, ast.Expr) and is_super_call(st.value, "__init__"):
+                            c = st.value
+                            pnames = [a.arg for a in pinit.args.args[1:]]
+                            if c.keywords or len(c.args) != len(pnames) or not all(
+                                    isinstance(a, (ast.Name, ast.Constant)) for a in c.args):
+                                raise Unsupported("super().__init__ arguments in %s (plain names or constants)" % s.name)
+                            sub = dict(zip(pnames, c.args))
+
+                            class Sub(ast.NodeTransformer):
+                                def visit_Name(self, n):
+                                    return copy.deepcopy(sub[n.id]) if n.id in sub else n
+                            for pst in pinit.body:
+                                if isinstance(pst, ast.Expr) and isinstance(pst.value, ast.Constant):
+                                    continue
+                                body.append(Sub().visit(copy.deepcopy(pst)))
+                        else:
+                            body.append(st)
+                    m.body = body
+            inherited = [copy.deepcopy(m) for m in parent.body if isinstance(m, ast.FunctionDef) and m.name not in own]
+            s.body = inherited + [m for m in s.body]
+            s.bases = []
+        classes[s.name] = s
+    ast.fix_missing_locations(tree)
+
+
 def convert(src):
     tree = ast.parse(src)
+    flatten_inheritance(tree)
     KNOWN_CLASSES.clear()
     KNOWN_CLASSES.update(s.name for s in tree.body if isinstance(s, ast.ClassDef))
     funcs = collect_funcs(tree)

@@ -545,3 +545,15 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 - `__len__(self) -> int` is supported: `len(obj)` becomes `obj.__len__()`. `len()` of a class without `__len__` is refused.
 - **Measured**: **all 22 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `specials` (`==`/`!=`, comparing after a change, comparing with list elements, `__len__`). RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).
 - Not done: inheritance, other special methods such as `__lt__`, `__hash__` and `__add__`.
+
+## 2026-12-11 追記(22): 継承(平らにして変換) / Inheritance (flattened)
+**日本語**:
+- Mojo の struct には継承が無い。py2mojo は単一継承のクラスを**独立した struct に平らにする**: 親のメソッドを写し(子の定義が優先)、`__init__` 先頭の `super().__init__(a, b)` は親の `__init__` の本体を引数で置き換えて展開する(何段でも)。メソッド呼び出しは静的に決まる。
+- **意味を守るための拒否**: 親クラス型の名前に子のインスタンスを入れる形(`a: Shape = Rect(..)`、`def g(a: Shape)` に `Rect` を渡す、`list[Shape]` に `Rect` を入れる)は、Python では子のメソッドが呼ばれる(動的な振り分け)ため拒否。`__init__` 以外の `super()`、多重継承、後で定義されるクラスを親にすること、`super().__init__` に名前・定数以外の引数を渡すことも拒否。
+- **実測**: 新しい見本 `shapes`(Shape → Rect → Square の3段、メソッドの上書き、親メソッドから上書きされた `area()` を呼ぶ形、子だけのメソッド、子のリスト)を含む**全23見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(RMojo 本体は変更なし)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(拒否の試験4件を追加)。
+- 未対応: 動的な振り分け(親クラス型を通した呼び出し)、`isinstance`、`__lt__`・`__hash__`・`__add__` などの他の特殊メソッド。
+**English**:
+- Mojo structs have no inheritance. py2mojo **flattens a single-inheritance class into a standalone struct**: the parent's methods are copied in (the subclass's own definitions win), and a leading `super().__init__(a, b)` in `__init__` is expanded into the parent's `__init__` body with the arguments substituted (at any depth). Method calls are resolved statically.
+- **Refused to keep the meaning**: putting a subclass instance under a base-class name (`a: Shape = Rect(..)`, passing a `Rect` to `def g(a: Shape)`, adding a `Rect` to a `list[Shape]`), because Python would call the subclass's methods (dynamic dispatch). Also refused: `super()` outside `__init__`, multiple inheritance, a base class defined later in the file, and `super().__init__` arguments other than names or constants.
+- **Measured**: **all 23 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `shapes` (three levels Shape → Rect → Square, overridden methods, a parent method calling the overridden `area()`, subclass-only methods, a list of the subclass). RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (four refusal tests added).
+- Not done: dynamic dispatch (calls through a base-class type), `isinstance`, other special methods such as `__lt__`, `__hash__` and `__add__`.
