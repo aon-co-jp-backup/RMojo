@@ -157,6 +157,8 @@ def ann_type(node):
             k, v = node.slice.elts
             if isinstance(k, ast.Name) and isinstance(v, ast.Name) and k.id in SCALAR and v.id in SCALAR:
                 return "dict[%s,%s]" % (k.id, v.id)
+            if isinstance(k, ast.Name) and isinstance(v, ast.Name) and k.id in SCALAR and v.id in KNOWN_CLASSES:
+                return "dict[%s,cls:%s]" % (k.id, v.id)
     raise Unsupported("annotation %s" % ast.unparse(node))
 
 
@@ -169,7 +171,7 @@ def mojo_type(t):
         return "List[%s]" % mojo_type(t[5:-1])
     if t.startswith("dict["):
         k, v = t[5:-1].split(",")
-        return "Dict[%s, %s]" % (SCALAR[k], SCALAR[v])
+        return "Dict[%s, %s]" % (SCALAR[k], mojo_type(v))
     raise Unsupported("type %s" % t)
 
 
@@ -292,7 +294,7 @@ class Conv:
                 i, _ = self.expr(n.slice, env)
             finally:
                 self.copying = copying
-            if copying and tv.startswith("list[") and elem_type(tv) not in SCALAR:
+            if copying and (tv.startswith("list[") or tv.startswith("dict[")) and elem_type(tv) not in SCALAR:
                 # an element that is an object: Python shares it, Mojo would copy it
                 raise Unsupported("aliasing %s (an object in a list)" % ast.unparse(n))
             if tv == "str":
@@ -431,6 +433,8 @@ class Conv:
             raise Unsupported("call %s" % f.id)
         if isinstance(f, ast.Attribute):
             obj, t = self.expr(f.value, env)
+            if f.attr == "get" and t.startswith("dict[") and ",cls:" in t:
+                raise Unsupported("get on a dict of objects (the value would be shared in Python)")
             if f.attr == "get" and t.startswith("dict[") and len(n.args) == 2:
                 k, _ = self.expr(n.args[0], env)
                 d, _ = self.expr(n.args[1], env)
@@ -438,7 +442,9 @@ class Conv:
             if f.attr in ("upper", "lower") and t == "str" and not n.args:
                 return "%s.%s()" % (obj, f.attr), "str"
             if t.startswith("cls:") and f.attr in self.classes[t[4:]]["methods"]:
-                pts, rt, _ = self.classes[t[4:]]["methods"][f.attr]
+                pts, rt, is_mut = self.classes[t[4:]]["methods"][f.attr]
+                if is_mut and isinstance(f.value, ast.Subscript) and self.expr(f.value.value, env)[1].startswith("dict["):
+                    raise Unsupported("mut method on a dict value inside an expression (call it as a statement)")
                 if len(n.args) != len(pts):
                     raise Unsupported("arguments of %s" % ast.unparse(f))
                 args = []
@@ -562,6 +568,19 @@ class Conv:
                 v, _ = self.expr(c.args[0], env)
                 self.emit(ind, "%s.append(%s)" % (obj, v))
                 return
+            if isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Subscript):
+                # a mut method on a dict value: Mojo's d[k] would hand out a copy, so bind a reference first
+                _, rt = self.expr(c.func.value.value, env)
+                if rt.startswith("dict[") and ",cls:" in rt:
+                    self.refs = getattr(self, "refs", 0) + 1
+                    recv, _ = self.expr(c.func.value, env)
+                    self.emit(ind, "ref _r%d = %s" % (self.refs, recv))
+                    call = ast.Call(func=ast.Attribute(value=ast.Name(id="_r%d" % self.refs, ctx=ast.Load()),
+                                                       attr=c.func.attr, ctx=ast.Load()), args=c.args, keywords=[])
+                    env["_r%d" % self.refs] = rt[5:-1].split(",")[1]
+                    v, vt = self.expr(call, env)
+                    self.emit(ind, ("_ = %s" if vt else "%s") % v)
+                    return
             v, vt = self.expr(c, env)
             self.emit(ind, ("_ = %s" if vt else "%s") % v)
             return
@@ -643,6 +662,8 @@ class Conv:
             if isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) and it.func.attr == "items" \
                     and isinstance(s.target, ast.Tuple) and len(s.target.elts) == 2:
                 d, t = self.expr(it.func.value, env)
+                if ",cls:" in t:
+                    raise Unsupported("items() over a dict of objects (loop over the keys and use d[k])")
                 k, v = t[5:-1].split(",")
                 kn, vn = s.target.elts[0].id, s.target.elts[1].id
                 env[kn], env[vn] = k, v
@@ -753,9 +774,12 @@ def chain_class(conv, node, root_cls):
     t = "cls:" + root_cls
     for a in steps:
         if a is None:
-            if not t.startswith("list[cls:"):
+            if t.startswith("list[cls:"):
+                t = t[5:-1]
+            elif t.startswith("dict[") and ",cls:" in t:
+                t = t[5:-1].split(",")[1]
+            else:
                 return None
-            t = t[5:-1]
         else:
             if not t.startswith("cls:"):
                 return None
@@ -901,7 +925,7 @@ def collect_funcs(tree):
             pts = [ann_type(a.annotation) if a.annotation else None for a in s.args.args]
             if None in pts:
                 raise Unsupported("unannotated parameter in %s" % s.name)
-            if any(t.startswith("list[cls:") for t in pts + [ann_type(s.returns) if s.returns else ""]):
+            if any(t.startswith("list[cls:") or ",cls:" in t for t in pts + [ann_type(s.returns) if s.returns else ""]):
                 raise Unsupported("list of objects as parameter/return of %s" % s.name)
             funcs[s.name] = (pts, ann_type(s.returns) if s.returns else None)
     return funcs
@@ -986,6 +1010,9 @@ def convert(src):
     # made implicitly by the generated code because aliasing an element (`q = ps[i]`) is refused
     conv.listed = {n.slice.id for n in ast.walk(tree) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name)
                    and n.value.id == "list" and isinstance(n.slice, ast.Name) and n.slice.id in KNOWN_CLASSES}
+    conv.listed |= {n.slice.elts[1].id for n in ast.walk(tree) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name)
+                    and n.value.id == "dict" and isinstance(n.slice, ast.Tuple) and len(n.slice.elts) == 2
+                    and isinstance(n.slice.elts[1], ast.Name) and n.slice.elts[1].id in KNOWN_CLASSES}
     collect_classes(tree, conv)
     object_param_mutations(tree, conv)
     conv.emit(0, "# Generated by RMojo tools/py2mojo/py2mojo.py")

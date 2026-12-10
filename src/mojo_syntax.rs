@@ -331,6 +331,10 @@ pub fn to_python(src: &str) -> Result<String, String> {
             }
         } else if let Some(rest) = t.strip_prefix("alias ") {
             line = rest.to_string();
+        } else if let Some(rest) = t.strip_prefix("ref ").filter(|r| r.contains(" = ")) {
+            // `ref r = d[k]` binds a reference; RMojo names already refer to the same value
+            let (name, val) = rest.split_once(" = ").unwrap();
+            line = format!("{name} = __ref({val})");
         } else if let Some(rest) = t.strip_prefix("for ref ") {
             // `for ref x in xs:` iterates by mutable reference; RMojo's loop names already are the elements
             line = format!("for {rest}");
@@ -376,6 +380,7 @@ mod tests {
         assert_eq!(to_python("x = s[byte=i]").unwrap(), "x = s.byte_at(i)");
         assert_eq!(to_python("    return out^").unwrap(), "    return out");
         assert_eq!(to_python("    for ref p in self.ps:").unwrap(), "    for p in self.ps:");
+        assert_eq!(to_python("    ref _r1 = self.d[k]").unwrap(), "    _r1 = __ref(self.d[k])");
         assert_eq!(to_python("print(\"x^ [byte=1]\", a ^ b)").unwrap(), "print(\"x^ [byte=1]\", a ^ b)");
     }
     #[test]

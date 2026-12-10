@@ -469,6 +469,7 @@ fn cexpr(e: &Expr, sc: &mut Scope) -> R<E> {
                 "abs" => "abs",
                 "round" => "round",
                 "chr" => "chr",
+                "__ref" => "__ref",
                 // Mojo's string-to-number functions (used by tools/py2mojo output)
                 "atol" => "int",
                 "atof" => "float",
@@ -2454,6 +2455,8 @@ impl<'p> Vm<'p> {
                 _ => return Err("TypeError: round() argument".into()),
             },
             // chr(code point) -> one-character string (Mojo and Python agree)
+            // `ref r = x` (from mojo_syntax): bind without the Mojo-mode copy
+            "__ref" => a.first().cloned().unwrap_or(V::N),
             "chr" => match a.first() {
                 Some(V::I(i)) => {
                     let c = u32::try_from(*i).ok().and_then(char::from_u32).ok_or("ValueError: chr() arg not in range(0x110000)")?;
