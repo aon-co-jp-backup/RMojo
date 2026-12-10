@@ -89,6 +89,11 @@ class Refuses(unittest.TestCase):
         add = cls.replace("        self.x = x\n", "        self.x = x\n    def __add__(self, o: \"P\") -> \"P\":\n        return P(self.x + o.x)\n")
         self.assertIn("a.__add__(b)", py2mojo.convert(add + "a = P(1)\nb = P(2)\nc = a + b\nprint(c.x)\n"))
         self.bad(add + "a = P(1)\nc = a - a\n")
+        # a number operand needs the matching method and annotation: m * 3 -> __mul__(int), 3 * m -> __rmul__(int)
+        mul = cls.replace("        self.x = x\n", "        self.x = x\n    def __mul__(self, k: int) -> \"P\":\n        return P(self.x * k)\n")
+        self.assertIn("a.__mul__(3)", py2mojo.convert(mul + "a = P(1)\nprint((a * 3).x)\n"))
+        self.bad(mul + "a = P(1)\nprint((3 * a).x)\n")     # no __rmul__
+        self.bad(mul + "a = P(1)\nprint((a * 2.5).x)\n")   # float where int is annotated
         # == needs the class's own __eq__; < and identity-like uses stay refused
         eq = cls.replace("        self.x = x\n", "        self.x = x\n    def __eq__(self, o: \"P\") -> bool:\n        return self.x == o.x\n")
         self.assertIn("not a.__eq__(b)", py2mojo.convert(eq + "a = P(1)\nb = P(1)\nprint(a != b)\n"))

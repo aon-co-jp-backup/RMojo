@@ -8,6 +8,12 @@ class Money:
     def __sub__(self, other: "Money") -> "Money":
         return Money(self.cents - other.cents)
 
+    def __mul__(self, k: int) -> "Money":
+        return Money(self.cents * k)
+
+    def __rmul__(self, k: int) -> "Money":
+        return Money(self.cents * k)
+
     def __lt__(self, other: "Money") -> bool:
         return self.cents < other.cents
 
@@ -31,6 +37,9 @@ class Vec:
 
     def __mul__(self, o: "Vec") -> "Vec":
         return Vec(self.x * o.x, self.y * o.y)
+
+    def __rmul__(self, k: float) -> "Vec":
+        return Vec(self.x * k, self.y * k)
 
     def __gt__(self, o: "Vec") -> bool:
         return self.x * self.x + self.y * self.y > o.x * o.x + o.y * o.y
@@ -78,3 +87,7 @@ pos = Vec(0.0, 0.0)
 pos += Vec(1.5, -2.0)
 pos *= Vec(2.0, 2.0)
 print(acc, pos)
+fee = Money(125)
+print(fee * 3, 4 * fee, 2 * fee + fee * 2)
+fee *= 10
+print(fee, 0.5 * pos, 2.0 * pos * Vec(1.0, 0.5))

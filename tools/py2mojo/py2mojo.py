@@ -117,7 +117,8 @@ CMP_OPS = {ast.Eq: ("__eq__", "__eq__"), ast.NotEq: ("__ne__", "__ne__"), ast.Lt
            ast.Gt: ("__gt__", "__lt__"), ast.LtE: ("__le__", "__ge__"), ast.GtE: ("__ge__", "__le__")}
 CMP_DUNDERS = {"__eq__", "__ne__", "__lt__", "__gt__", "__le__", "__ge__"}
 ARITH_OPS = {ast.Add: "__add__", ast.Sub: "__sub__", ast.Mult: "__mul__"}
-ARITH_DUNDERS = set(ARITH_OPS.values())
+RARITH_OPS = {ast.Add: "__radd__", ast.Sub: "__rsub__", ast.Mult: "__rmul__"}
+ARITH_DUNDERS = set(ARITH_OPS.values()) | set(RARITH_OPS.values())
 SCALAR = {"int": "Int", "str": "String", "bool": "Bool", "float": "Float64"}
 NUM = ("int", "float")
 
@@ -253,10 +254,16 @@ class Conv:
             a, ta = self.expr(n.left, env)
             b, tb = self.expr(n.right, env)
             if ta.startswith("cls:") or tb.startswith("cls:"):
-                dn = ARITH_OPS.get(type(n.op))
-                if ta != tb or dn not in self.classes[ta[4:]]["methods"]:
-                    raise Unsupported("binop on objects %s" % ast.unparse(n))
-                return "%s.%s(%s)" % (a, dn, b), ta
+                # Python: a.__op__(b) first; a number on the left has no method for the object, so the reflected
+                # b.__rop__(a) runs. The other operand must match the annotation exactly (no silent int/float mix)
+                def sig(cls_t, name):
+                    m = self.classes[cls_t[4:]]["sig"].get(name)
+                    return m[0][0] if m else None
+                if ta.startswith("cls:") and sig(ta, ARITH_OPS.get(type(n.op))) == tb:
+                    return "%s.%s(%s)" % (a, ARITH_OPS[type(n.op)], b), ta
+                if not ta.startswith("cls:") and sig(tb, RARITH_OPS.get(type(n.op))) == ta:
+                    return "%s.%s(%s)" % (b, RARITH_OPS[type(n.op)], a), tb
+                raise Unsupported("binop on objects %s" % ast.unparse(n))
             if ta in NUM and tb in NUM and ("float" in (ta, tb) or isinstance(n.op, ast.Div)):
                 # Python promotes int to float; `/` is always true division
                 a, _ = coerce(a, ta, "float")
@@ -692,7 +699,8 @@ class Conv:
                 # without __iadd__ (refused), Python's `a += b` is `a = a.__add__(b)`: it rebinds to the new object
                 dn = ARITH_OPS.get(type(s.op))
                 v, tv = self.expr(s.value, env)
-                if tv != tt or dn not in self.classes[tt[4:]]["methods"]:
+                sg = self.classes[tt[4:]]["sig"].get(dn)
+                if not sg or sg[0][0] != tv:
                     raise Unsupported("augassign on objects %s" % ast.unparse(s))
                 self.emit(ind, "%s = %s.%s(%s)" % (tgt, tgt, dn, v))
                 return
@@ -884,8 +892,11 @@ def collect_classes(tree, conv):
                                           or not (isinstance(m.returns, ast.Name) and m.returns.id == "bool")):
                 raise Unsupported("%s.%s must be (self, other: %s) -> bool" % (s.name, m.name, s.name))
             if m.name in ARITH_DUNDERS:
-                if len(a.args) != 2 or ann_type(a.args[1].annotation) != "cls:" + s.name or ann_type(m.returns) != "cls:" + s.name:
-                    raise Unsupported("%s.%s must be (self, other: %s) -> %s" % (s.name, m.name, s.name, s.name))
+                ot = ann_type(a.args[1].annotation) if len(a.args) == 2 else None
+                if ot not in ("cls:" + s.name, "int", "float") or ann_type(m.returns) != "cls:" + s.name \
+                        or (m.name.startswith("__r") and ot == "cls:" + s.name):
+                    raise Unsupported("%s.%s must be (self, other: %s|int|float) -> %s (reflected: int|float)"
+                                      % (s.name, m.name, s.name, s.name))
                 # Python returns whatever object the method returns; only a fresh instance keeps the value meaning
                 for r in ast.walk(m):
                     if isinstance(r, ast.Return) and not (isinstance(r.value, ast.Call) and isinstance(r.value.func, ast.Name)

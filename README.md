@@ -627,3 +627,15 @@ Situação: uma linguagem que busca compatibilidade com Mojo: sintaxe Python por
 - Methods may now take instance arguments (previously always refused). They are passed as Mojo's default read-only reference, so **changing the argument, storing it in a field or list, aliasing it or returning it is refused** (in Python it is the caller's own object). Reading it is fine (`self.y = p.x`, `self.total += m`).
 - **Measured**: the `operators` sample gained a Wallet (`take(self, m: Money)` with `self.total += m`) and local `+=`, `-=`, `*=`; **all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for allowed and refused method arguments added).
 - Not done: mixed-type operands (`__radd__`, `Money * 3` ...), `__hash__`, dynamic dispatch.
+
+## 2026-12-11 追記(26): 数値との演算と反射の特殊メソッド / Operations with numbers and reflected special methods
+**日本語**:
+- py2mojo: `__add__`・`__sub__`・`__mul__` の相手を、同じクラスのほか `int`・`float` にもできる(`def __mul__(self, k: int) -> "Money"`)。反射の `__radd__`・`__rsub__`・`__rmul__`(相手は `int`・`float`)にも対応。Python と同じ順で解決する: `m * 3` は `m.__mul__(3)`、`3 * m` は数値側にオブジェクト用の処理が無いので `m.__rmul__(3)`。`fee *= 10` も `fee = fee.__mul__(10)`。
+- **拒否**: 相手の型が注釈と違う形(`int` と注釈した `__mul__` に `2.5`、反射の無いクラスで `3 * m` など)。Python では注釈が型を変えないため、Mojo の型変換で黙って意味が変わるのを避ける。
+- **実測**: 見本 `operators` に `fee * 3`・`4 * fee`・`2 * fee + fee * 2`・`fee *= 10`・float の `0.5 * pos` を足し、**全25見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(RMojo 本体は変更なし)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(生成形と拒否の試験を追加)。
+- 未対応: `__hash__`(辞書のキーにオブジェクト)、`__truediv__` などの他の演算子、動的な振り分け。
+**English**:
+- py2mojo: `__add__`, `__sub__` and `__mul__` may now take `int` or `float` operands as well as the same class (`def __mul__(self, k: int) -> "Money"`), and the reflected `__radd__`, `__rsub__` and `__rmul__` (operand `int` or `float`) are supported. Resolution follows Python: `m * 3` is `m.__mul__(3)`, while `3 * m` becomes `m.__rmul__(3)` because the number has no method for the object. `fee *= 10` becomes `fee = fee.__mul__(10)`.
+- **Refused**: an operand whose type differs from the annotation (`2.5` for an `int`-annotated `__mul__`, `3 * m` for a class without the reflected method, ...). Python annotations convert nothing, so a silent Mojo conversion would change the meaning.
+- **Measured**: the `operators` sample gained `fee * 3`, `4 * fee`, `2 * fee + fee * 2`, `fee *= 10` and the float `0.5 * pos`; **all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).
+- Not done: `__hash__` (objects as dict keys), other operators such as `__truediv__`, dynamic dispatch.

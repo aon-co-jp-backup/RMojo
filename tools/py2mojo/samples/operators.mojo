@@ -12,6 +12,12 @@ struct Money:
     def __sub__(self, other: Money) raises -> Money:
         return Money((self.cents - other.cents))
 
+    def __mul__(self, k: Int) raises -> Money:
+        return Money((self.cents * k))
+
+    def __rmul__(self, k: Int) raises -> Money:
+        return Money((self.cents * k))
+
     def __lt__(self, other: Money) raises -> Bool:
         return (self.cents < other.cents)
 
@@ -38,6 +44,9 @@ struct Vec:
 
     def __mul__(self, o: Vec) raises -> Vec:
         return Vec((self.x * o.x), (self.y * o.y))
+
+    def __rmul__(self, k: Float64) raises -> Vec:
+        return Vec((self.x * k), (self.y * k))
 
     def __gt__(self, o: Vec) raises -> Bool:
         return (((self.x * self.x) + (self.y * self.y)) > ((o.x * o.x) + (o.y * o.y)))
@@ -87,3 +96,7 @@ def main() raises:
     pos = pos.__add__(Vec(Float64(1.5), (-Float64(2.0))))
     pos = pos.__mul__(Vec(Float64(2.0), Float64(2.0)))
     print(acc.__str__(), pos.__str__())
+    var fee = Money(125)
+    print(fee.__mul__(3).__str__(), fee.__rmul__(4).__str__(), fee.__rmul__(2).__add__(fee.__mul__(2)).__str__())
+    fee = fee.__mul__(10)
+    print(fee.__str__(), pos.__rmul__(Float64(0.5)).__str__(), pos.__rmul__(Float64(2.0)).__mul__(Vec(Float64(1.0), Float64(0.5))).__str__())
