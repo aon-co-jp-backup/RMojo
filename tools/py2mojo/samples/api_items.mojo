@@ -90,17 +90,26 @@ def _split_amp(qs: String) -> List[String]:
 
 
 def _js(s: String) -> String:
+    # scan bytes, cut only at ASCII escapes, so multi-byte UTF-8 characters are never split
+    var b = s.as_bytes()
     var out = String("\"")
-    for i in range(s.byte_length()):
-        var c = _slice(s, i, i + 1)
-        if c == "\"":
-            out += "\\\""
-        elif c == "\\":
-            out += "\\\\"
-        elif c == "\n":
-            out += "\\n"
-        else:
-            out += c
+    var start = 0
+    for i in range(len(b)):
+        var c = Int(b[i])
+        if c == 34 or c == 92 or c == 10 or c == 9 or c == 13:
+            out += String(s[byte=start:i])
+            if c == 34:
+                out += "\\\""
+            elif c == 92:
+                out += "\\\\"
+            elif c == 10:
+                out += "\\n"
+            elif c == 9:
+                out += "\\t"
+            else:
+                out += "\\r"
+            start = i + 1
+    out += String(s[byte=start:len(b)])
     return out + "\""
 
 
@@ -155,7 +164,7 @@ def h_count() raises -> String:
     return String("200 ") + String(42)
 
 
-def handle(method: String, target: String) raises -> String:
+def handle(method: String, target: String, body: String) raises -> String:
     var qi = _find(target, "?", 0)
     var path = target if qi < 0 else _slice(target, 0, qi)
     var qs = String("") if qi < 0 else _slice(target, qi + 1, target.byte_length())
@@ -203,15 +212,15 @@ def handle(method: String, target: String) raises -> String:
 
 
 def main() raises:
-    print("GET", "/", handle("GET", "/"))
-    print("GET", "/items/3", handle("GET", "/items/3"))
-    print("GET", "/items/7?q=abc&qty=3", handle("GET", "/items/7?q=abc&qty=3"))
-    print("GET", "/items/500", handle("GET", "/items/500"))
-    print("GET", "/items/abc", handle("GET", "/items/abc"))
-    print("GET", "/items/5?qty=x", handle("GET", "/items/5?qty=x"))
-    print("GET", "/users/amy/tags?n=3", handle("GET", "/users/amy/tags?n=3"))
-    print("GET", "/users/amy/tags", handle("GET", "/users/amy/tags"))
-    print("DELETE", "/items/9", handle("DELETE", "/items/9"))
-    print("POST", "/items/9", handle("POST", "/items/9"))
-    print("GET", "/nothing/here", handle("GET", "/nothing/here"))
-    print("GET", "/count", handle("GET", "/count"))
+    print("GET /", handle("GET", "/", ""))
+    print("GET /items/3", handle("GET", "/items/3", ""))
+    print("GET /items/7?q=abc&qty=3", handle("GET", "/items/7?q=abc&qty=3", ""))
+    print("GET /items/500", handle("GET", "/items/500", ""))
+    print("GET /items/abc", handle("GET", "/items/abc", ""))
+    print("GET /items/5?qty=x", handle("GET", "/items/5?qty=x", ""))
+    print("GET /users/amy/tags?n=3", handle("GET", "/users/amy/tags?n=3", ""))
+    print("GET /users/amy/tags", handle("GET", "/users/amy/tags", ""))
+    print("DELETE /items/9", handle("DELETE", "/items/9", ""))
+    print("POST /items/9", handle("POST", "/items/9", ""))
+    print("GET /nothing/here", handle("GET", "/nothing/here", ""))
+    print("GET /count", handle("GET", "/count", ""))

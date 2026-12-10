@@ -20,7 +20,12 @@ spec = importlib.util.spec_from_file_location("app_under_test", path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 client = TestClient(mod.app)
-for method, target in mod.REQUESTS:
-    r = client.request(method, target)
+for req in mod.REQUESTS:
+    method, target, sent = (tuple(req) + ("",))[:3]
+    if sent:
+        r = client.request(method, target, content=sent.encode("utf-8"), headers={"content-type": "application/json"})
+    else:
+        r = client.request(method, target)
     body = "" if r.status_code == 422 else " " + r.text
-    print("%s %s %d%s" % (method, target, r.status_code, body))
+    shown = "%s %s" % (method, target) + (" " + sent if sent else "")
+    print("%s %d%s" % (shown, r.status_code, body))

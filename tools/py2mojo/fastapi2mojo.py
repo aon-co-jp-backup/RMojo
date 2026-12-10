@@ -12,7 +12,12 @@ Converts the routing of a small FastAPI (or RFastAPI: `from rfastapi import Fast
     (the same bytes FastAPI's JSONResponse writes)
   - the module-level `REQUESTS = [("GET", "/items/3?q=x"), ...]` list becomes `main()`, printing one line per request.
     For 422 only the status is printed (FastAPI's validation body is not reproduced).
-Request bodies, dependencies, response models, async I/O, headers and cookies are NOT supported (raises Unsupported -> TODO).
+  - a JSON request body bound to one pydantic `BaseModel` of int/str/bool fields (literal defaults allowed):
+    missing required field, wrong type, malformed JSON -> 422; int accepts a JSON integer or a quoted integer
+    (pydantic lax mode), str only a JSON string, bool only true/false; unknown keys are ignored.
+    REQUESTS entries may carry the body as a third item: ("POST", "/items", '{"name": "pen"}').
+Float fields, nested models, several body models, dependencies, response models, async I/O, headers and cookies
+are NOT supported (raises Unsupported -> TODO). JSON \\uXXXX escapes inside body strings are not decoded.
 Handler bodies use the same subset as py2mojo.py.
 
 使い方 / usage:
@@ -24,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from py2mojo import Conv, Unsupported, ann_type, q, SCALAR  # noqa: E402
+from py2mojo import Conv, Unsupported, ann_type, q, SCALAR, HELPERS as PY_HELPERS  # noqa: E402
 
 METHODS = {"get", "post", "put", "delete", "patch"}
 
@@ -120,17 +125,26 @@ def _split_amp(qs: String) -> List[String]:
 
 
 def _js(s: String) -> String:
+    # scan bytes, cut only at ASCII escapes, so multi-byte UTF-8 characters are never split
+    var b = s.as_bytes()
     var out = String("\"")
-    for i in range(s.byte_length()):
-        var c = _slice(s, i, i + 1)
-        if c == "\"":
-            out += "\\\""
-        elif c == "\\":
-            out += "\\\\"
-        elif c == "\n":
-            out += "\\n"
-        else:
-            out += c
+    var start = 0
+    for i in range(len(b)):
+        var c = Int(b[i])
+        if c == 34 or c == 92 or c == 10 or c == 9 or c == 13:
+            out += String(s[byte=start:i])
+            if c == 34:
+                out += "\\\""
+            elif c == 92:
+                out += "\\\\"
+            elif c == 10:
+                out += "\\n"
+            elif c == 9:
+                out += "\\t"
+            else:
+                out += "\\r"
+            start = i + 1
+    out += String(s[byte=start:len(b)])
     return out + "\""
 
 
@@ -171,10 +185,147 @@ def json_of(text, t):
     raise Unsupported("JSON of %s" % t)
 
 
+BODY_HELPERS = r'''
+def _jskip(s: String, i0: Int) -> Int:
+    var b = s.as_bytes()
+    var i = i0
+    while i < len(b) and (Int(b[i]) == 32 or Int(b[i]) == 9 or Int(b[i]) == 10 or Int(b[i]) == 13):
+        i += 1
+    return i
+
+
+def _jend(s: String, i0: Int) -> Int:
+    """End (exclusive) of the JSON value starting at i0, or -1 when it is malformed."""
+    var b = s.as_bytes()
+    var n = len(b)
+    if i0 >= n:
+        return -1
+    var c = Int(b[i0])
+    if c == 34:
+        var i = i0 + 1
+        while i < n:
+            if Int(b[i]) == 92:
+                i += 2
+                continue
+            if Int(b[i]) == 34:
+                return i + 1
+            i += 1
+        return -1
+    if c == 123 or c == 91:
+        var depth = 0
+        var i = i0
+        while i < n:
+            var d = Int(b[i])
+            if d == 34:
+                var e = _jend(s, i)
+                if e < 0:
+                    return -1
+                i = e
+                continue
+            if d == 123 or d == 91:
+                depth += 1
+            elif d == 125 or d == 93:
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        return -1
+    var i = i0
+    while i < n:
+        var d = Int(b[i])
+        if d == 44 or d == 125 or d == 93 or d == 32 or d == 9 or d == 10 or d == 13:
+            break
+        i += 1
+    if i == i0:
+        return -1
+    return i
+
+
+def _jfield(s: String, key: String) -> String:
+    """Raw JSON text of `key` in the top-level object `s`; "!missing" or "!invalid" otherwise (last duplicate wins)."""
+    var b = s.as_bytes()
+    var n = len(b)
+    var found = String("!missing")
+    var i = _jskip(s, 0)
+    if i >= n or Int(b[i]) != 123:
+        return String("!invalid")
+    i = _jskip(s, i + 1)
+    if i < n and Int(b[i]) == 125:
+        i = _jskip(s, i + 1)
+        return found if i == n else String("!invalid")
+    while True:
+        if i >= n or Int(b[i]) != 34:
+            return String("!invalid")
+        var e = _jend(s, i)
+        if e < 0:
+            return String("!invalid")
+        var k = String(s[byte=i:e])
+        i = _jskip(s, e)
+        if i >= n or Int(b[i]) != 58:
+            return String("!invalid")
+        i = _jskip(s, i + 1)
+        e = _jend(s, i)
+        if e < 0:
+            return String("!invalid")
+        if k == "\"" + key + "\"":
+            found = String(s[byte=i:e])
+        i = _jskip(s, e)
+        if i < n and Int(b[i]) == 44:
+            i = _jskip(s, i + 1)
+            continue
+        if i < n and Int(b[i]) == 125:
+            i = _jskip(s, i + 1)
+            break
+        return String("!invalid")
+    if i != n:
+        return String("!invalid")
+    return found
+
+
+def _jisstr(raw: String) -> Bool:
+    return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
+
+
+def _junq(raw: String) -> String:
+    """JSON string literal -> text (handles the escapes for quote, backslash, slash, n and t)."""
+    var b = raw.as_bytes()
+    var out = String("")
+    var i = 1
+    var n = raw.byte_length() - 1
+    while i < n:
+        var j = i
+        while j < n and Int(b[j]) != 92:
+            j += 1
+        out += String(raw[byte=i:j])
+        if j >= n:
+            break
+        var c = _slice(raw, j + 1, j + 2)
+        if c == "n":
+            out += "\n"
+        elif c == "t":
+            out += "\t"
+        else:
+            out += c
+        i = j + 2
+    return out
+'''
+
+
 class RouteConv(Conv):
     """Handler bodies: `return <dict/str/int>` becomes the JSON text with a status prefix."""
 
     in_handler = False
+    body_vars = {}  # handler parameter bound to a BaseModel -> {field: type}
+
+    def expr(self, n, env, want=None):
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id in self.body_vars:
+            fields = self.body_vars[n.value.id]
+            if n.attr not in fields:
+                raise Unsupported("unknown field %s.%s" % (n.value.id, n.attr))
+            return "%s__%s" % (n.value.id, n.attr), fields[n.attr]
+        if isinstance(n, ast.Name) and n.id in self.body_vars:
+            raise Unsupported("model object %s used as a whole (only its fields)" % n.id)
+        return super().expr(n, env, want)
 
     def stmt(self, s, env, ind):
         if not self.in_handler:
@@ -224,12 +375,14 @@ def route_of(fn):
 
 def convert(src):
     tree = ast.parse(src)
-    funcs, routes, plain, requests = {}, [], [], None
+    funcs, routes, plain, requests, models = {}, [], [], None, {}
     for s in tree.body:
         if isinstance(s, (ast.Import, ast.ImportFrom)):
             mod = s.module if isinstance(s, ast.ImportFrom) else None
             names = {a.name for a in s.names}
             if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException"}:
+                continue
+            if mod == "pydantic" and names <= {"BaseModel"}:
                 continue
             raise Unsupported("import %s" % ast.unparse(s))
         if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
@@ -239,6 +392,22 @@ def convert(src):
             if name == "REQUESTS":
                 requests = ast.literal_eval(s.value)
                 continue
+        if isinstance(s, ast.ClassDef) and [ast.unparse(b) for b in s.bases] == ["BaseModel"] and not s.decorator_list:
+            # request body model: flat fields of int/str/bool, optional literal defaults
+            fields = []
+            for f in s.body:
+                if isinstance(f, ast.Expr) and isinstance(f.value, ast.Constant):
+                    continue
+                if not (isinstance(f, ast.AnnAssign) and isinstance(f.target, ast.Name)):
+                    raise Unsupported("model %s: only annotated fields" % s.name)
+                ft = ann_type(f.annotation)
+                if ft not in ("int", "str", "bool"):
+                    raise Unsupported("model field %s.%s (int/str/bool only)" % (s.name, f.target.id))
+                if f.value is not None and not (isinstance(f.value, ast.Constant) and type(f.value.value).__name__ == ft):
+                    raise Unsupported("default of %s.%s" % (s.name, f.target.id))
+                fields.append((f.target.id, ft, f.value))
+            models[s.name] = fields
+            continue
         if isinstance(s, ast.If) and ast.unparse(s.test) == "__name__ == '__main__'":
             continue
         if isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant):
@@ -262,8 +431,13 @@ def convert(src):
             raise Unsupported("function shape of %s" % s.name)
         funcs[s.name] = ([ann_type(a.annotation) for a in s.args.args], ann_type(s.returns) if s.returns else None)
     conv = RouteConv(funcs)
+    conv.body_vars = {}
     conv.emit(0, "# Generated by RMojo tools/py2mojo/fastapi2mojo.py")
     conv.lines.extend(HELPERS.strip("\n").split("\n"))
+    if models:
+        conv.emit(0, "")
+        conv.emit(0, "")
+        conv.lines.extend(BODY_HELPERS.strip("\n").split("\n"))
     conv.emit(0, "")
     conv.emit(0, "")
     from py2mojo import emit_function
@@ -280,7 +454,14 @@ def convert(src):
             raise Unsupported("handler shape of %s" % fn.name)
         defaults = [None] * (len(args.args) - len(args.defaults)) + list(args.defaults)
         params = []
+        body_vars = {}
         for a, d in zip(args.args, defaults):
+            if isinstance(a.annotation, ast.Name) and a.annotation.id in models:
+                if body_vars or d is not None:
+                    raise Unsupported("several body models / body default in %s" % fn.name)
+                body_vars[a.arg] = models[a.annotation.id]
+                params.append((a.arg, a.annotation.id, "body", None))
+                continue
             t = ann_type(a.annotation) if a.annotation is not None else None
             if t not in ("int", "str"):
                 raise Unsupported("parameter %s of %s (int/str only)" % (a.arg, fn.name))
@@ -291,16 +472,24 @@ def convert(src):
             if pn not in [p[0] for p in params]:
                 raise Unsupported("path param %s has no argument" % pn)
         hname = "h_" + fn.name
-        conv.emit(0, "def %s(%s) raises -> String:" % (hname, ", ".join("%s: %s" % (p[0], SCALAR[p[1]]) for p in params)))
+        sig = []
+        for p in params:
+            if p[2] == "body":
+                sig += ["%s__%s: %s" % (p[0], f, SCALAR[ft]) for f, ft, _ in models[p[1]]]
+            else:
+                sig.append("%s: %s" % (p[0], SCALAR[p[1]]))
+        conv.emit(0, "def %s(%s) raises -> String:" % (hname, ", ".join(sig)))
         conv.ret = "str"
         conv.params = {p[0] for p in params}
-        conv.body(fn.body, {p[0]: p[1] for p in params}, 1)
+        conv.body_vars = {k: {f: ft for f, ft, _ in v} for k, v in body_vars.items()}
+        conv.body(fn.body, {p[0]: p[1] for p in params if p[2] != "body"}, 1)
+        conv.body_vars = {}
         conv.emit(0, "")
         conv.emit(0, "")
         infos.append((method, segs, params, hname))
 
     # router
-    conv.emit(0, "def handle(method: String, target: String) raises -> String:")
+    conv.emit(0, "def handle(method: String, target: String, body: String) raises -> String:")
     conv.emit(1, "var qi = _find(target, \"?\", 0)")
     conv.emit(1, "var path = target if qi < 0 else _slice(target, 0, qi)")
     conv.emit(1, "var qs = String(\"\") if qi < 0 else _slice(target, qi + 1, target.byte_length())")
@@ -316,6 +505,38 @@ def convert(src):
         conv.emit(2, "if method == %s:" % q(method))
         call = []
         for name, t, kind, d in params:
+            if kind == "body":
+                # pydantic (lax mode) as far as these samples need: int accepts a JSON integer or a quoted integer,
+                # str only a JSON string, bool only true/false; unknown keys are ignored; anything else is 422
+                for f, ft, fd in models[t]:
+                    v = "a_%s__%s" % (name, f)
+                    conv.emit(3, "var r_%s__%s = _jfield(body, %s)" % (name, f, q(f)))
+                    raw = "r_%s__%s" % (name, f)
+                    conv.emit(3, "if %s == \"!invalid\":" % raw)
+                    conv.emit(4, "return String(\"422\")")
+                    if fd is None:
+                        conv.emit(3, "if %s == \"!missing\":" % raw)
+                        conv.emit(4, "return String(\"422\")")
+                    dflt = {"int": str(fd.value) if fd is not None and ft == "int" else "0",
+                            "str": "String(%s)" % q(fd.value) if fd is not None and ft == "str" else 'String("")',
+                            "bool": ("True" if fd.value else "False") if fd is not None and ft == "bool" else "False"}[ft]
+                    conv.emit(3, "var %s = %s" % (v, dflt))
+                    conv.emit(3, "if %s != \"!missing\":" % raw)
+                    if ft == "int":
+                        conv.emit(4, "var u = _junq(%s) if _jisstr(%s) else %s" % (raw, raw, raw))
+                        conv.emit(4, "if not _is_int(u):")
+                        conv.emit(5, "return String(\"422\")")
+                        conv.emit(4, "%s = atol(u)" % v)
+                    elif ft == "str":
+                        conv.emit(4, "if not _jisstr(%s):" % raw)
+                        conv.emit(5, "return String(\"422\")")
+                        conv.emit(4, "%s = _junq(%s)" % (v, raw))
+                    else:
+                        conv.emit(4, "if %s != \"true\" and %s != \"false\":" % (raw, raw))
+                        conv.emit(5, "return String(\"422\")")
+                        conv.emit(4, "%s = %s == \"true\"" % (v, raw))
+                    call.append(v)
+                continue
             if kind == "path":
                 src = "segs[%d]" % segs.index("{%s}" % name)
             else:
@@ -340,8 +561,12 @@ def convert(src):
     conv.emit(0, "")
     conv.emit(0, "")
     conv.emit(0, "def main() raises:")
-    for m, t in requests:
-        conv.emit(1, "print(%s, %s, handle(%s, %s))" % (q(m), q(t), q(m), q(t)))
+    for r in requests:
+        m, t, b = (r + ("",))[:3]
+        shown = "%s %s" % (m, t) + (" " + b if b else "")
+        conv.emit(1, "print(%s, handle(%s, %s, %s))" % (q(shown), q(m), q(t), q(b)))
+    for name in sorted(conv.need, reverse=True):  # py2mojo runtime helpers used by handler bodies
+        conv.lines[1:1] = [""] + PY_HELPERS[name].split("\n") + [""]
     out = "\n".join(conv.lines).rstrip() + "\n"
     if "__DICT_LITERAL__" in out:
         raise Unsupported("dict literal outside a plain assignment")

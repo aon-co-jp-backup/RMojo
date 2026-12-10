@@ -1,0 +1,16 @@
+POST /items {"name": "pen", "price": 120} 200 {"name":"pen","total":120,"label":"PEN","gift":false}
+POST /items {"name":"box","price":300,"qty":3,"gift":true,"extra":[1,{"a":"}"}]} 200 {"name":"box","total":900,"label":"BOX (gift)","gift":true}
+POST /items {"name": "cup", "price": "45", "qty": 2} 200 {"name":"cup","total":90,"label":"CUP","gift":false}
+POST /items {"name": "bad", "price": -5} 400 {"detail":"negative price"}
+POST /items {"name": "x"} 422
+POST /items {"name": 7, "price": 1} 422
+POST /items {"name": "y", "price": 1, "gift": "maybe"} 422
+POST /items {"name": "z", "price": 1 422
+POST /items [1, 2] 422
+POST /items {"name": "say \"hi\" \\ ok", "price": 2} 200 {"name":"say \"hi\" \\ ok","total":2,"label":"SAY \"HI\" \\ OK","gift":false}
+POST /items {"name": "café 日本", "price": 10, "qty": 2} 200 {"name":"café 日本","total":20,"label":"CAFÉ 日本","gift":false}
+GET /items 405 {"detail":"Method Not Allowed"}
+PUT /items/4/note {"text": "  hello  big   world "} 200 {"item_id":4,"text":"  hello  big   world ","words":["hello","big","world"],"n":3}
+PUT /items/4/note?loud=1 {"text": "naïve plan"} 200 {"item_id":4,"text":"NAÏVE PLAN","words":["naïve","plan"],"n":2}
+PUT /items/x/note {"text": "a"} 422
+PUT /items/5/note {} 422

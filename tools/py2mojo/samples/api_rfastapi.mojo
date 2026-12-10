@@ -90,17 +90,26 @@ def _split_amp(qs: String) -> List[String]:
 
 
 def _js(s: String) -> String:
+    # scan bytes, cut only at ASCII escapes, so multi-byte UTF-8 characters are never split
+    var b = s.as_bytes()
     var out = String("\"")
-    for i in range(s.byte_length()):
-        var c = _slice(s, i, i + 1)
-        if c == "\"":
-            out += "\\\""
-        elif c == "\\":
-            out += "\\\\"
-        elif c == "\n":
-            out += "\\n"
-        else:
-            out += c
+    var start = 0
+    for i in range(len(b)):
+        var c = Int(b[i])
+        if c == 34 or c == 92 or c == 10 or c == 9 or c == 13:
+            out += String(s[byte=start:i])
+            if c == 34:
+                out += "\\\""
+            elif c == 92:
+                out += "\\\\"
+            elif c == 10:
+                out += "\\n"
+            elif c == 9:
+                out += "\\t"
+            else:
+                out += "\\r"
+            start = i + 1
+    out += String(s[byte=start:len(b)])
     return out + "\""
 
 
@@ -163,7 +172,7 @@ def h_echo(word: String, times: Int) raises -> String:
     return String("200 {") + String("\"word\":") + _js(word.upper()) + String(",") + String("\"squares\":") + _jli(nums) + String(",") + String("\"quoted\":") + _js(((String("say \"") + word) + String("\""))) + String("}")
 
 
-def handle(method: String, target: String) raises -> String:
+def handle(method: String, target: String, body: String) raises -> String:
     var qi = _find(target, "?", 0)
     var path = target if qi < 0 else _slice(target, 0, qi)
     var qs = String("") if qi < 0 else _slice(target, qi + 1, target.byte_length())
@@ -198,12 +207,12 @@ def handle(method: String, target: String) raises -> String:
 
 
 def main() raises:
-    print("GET", "/fizz/15", handle("GET", "/fizz/15"))
-    print("GET", "/fizz/9", handle("GET", "/fizz/9"))
-    print("GET", "/fizz/0", handle("GET", "/fizz/0"))
-    print("GET", "/fizz/-3", handle("GET", "/fizz/-3"))
-    print("GET", "/fizz", handle("GET", "/fizz"))
-    print("GET", "/fizz?upto=16&sep=;", handle("GET", "/fizz?upto=16&sep=;"))
-    print("PUT", "/echo/hi?times=4", handle("PUT", "/echo/hi?times=4"))
-    print("GET", "/echo/hi", handle("GET", "/echo/hi"))
-    print("PUT", "/echo", handle("PUT", "/echo"))
+    print("GET /fizz/15", handle("GET", "/fizz/15", ""))
+    print("GET /fizz/9", handle("GET", "/fizz/9", ""))
+    print("GET /fizz/0", handle("GET", "/fizz/0", ""))
+    print("GET /fizz/-3", handle("GET", "/fizz/-3", ""))
+    print("GET /fizz", handle("GET", "/fizz", ""))
+    print("GET /fizz?upto=16&sep=;", handle("GET", "/fizz?upto=16&sep=;", ""))
+    print("PUT /echo/hi?times=4", handle("PUT", "/echo/hi?times=4", ""))
+    print("GET /echo/hi", handle("GET", "/echo/hi", ""))
+    print("PUT /echo", handle("PUT", "/echo", ""))

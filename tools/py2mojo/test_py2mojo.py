@@ -54,6 +54,17 @@ class Refuses(unittest.TestCase):
         with self.assertRaises(Unsupported):
             fastapi2mojo.convert("from fastapi import FastAPI\napp = FastAPI()\n@app.post('/x')\ndef x(item: dict):\n    return 1\nREQUESTS = []\n")
 
+    def test_body_model_limits(self):
+        head = "from fastapi import FastAPI\nfrom pydantic import BaseModel\napp = FastAPI()\n"
+        # float fields and two body models are not supported (pydantic coercions not reproduced)
+        for src in ("class M(BaseModel):\n    x: float\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
+                    "class M(BaseModel):\n    x: int\n@app.post('/m')\ndef m(a: M, b: M):\n    return {'x': 1}\n",
+                    "class M(BaseModel):\n    x: int\n@app.post('/m')\ndef m(b: M):\n    return {'y': b.y}\n"):
+            with self.assertRaises(Unsupported):
+                fastapi2mojo.convert(head + src + "REQUESTS = []\n")
+        out = fastapi2mojo.convert(head + "class M(BaseModel):\n    x: int = 3\n@app.post('/m')\ndef m(b: M):\n    return {'x': b.x}\nREQUESTS = [('POST', '/m', '{}')]\n")
+        self.assertIn("def h_m(b__x: Int) raises -> String:", out)
+
     def test_route_shape(self):
         out = fastapi2mojo.convert("from rfastapi import FastAPI\napp = FastAPI()\n@app.get('/a/{k}')\ndef a(k: int):\n    return {'k': k}\nREQUESTS = [('GET', '/a/1')]\n")
         self.assertIn('def h_a(k: Int) raises -> String:', out)
