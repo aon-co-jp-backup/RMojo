@@ -9,7 +9,7 @@ Converts a small, honest subset of Python into Mojo:
   - top-level statements become `def main()`
   - list / dict comprehensions as the whole right-hand side of an assignment
   - float (Float64; print matches Python), raise X("msg"), try with one bare / `except Exception` handler, printing list[int]/list[str]
-Anything else (classes, imports, comprehensions, typed except, finally, lambda, ...)
+Anything else (classes, imports, typed except, finally, lambda, ...)
 raises `Unsupported` and the file is reported as TODO instead of being mis-converted.
 
 使い方 / usage:
