@@ -143,6 +143,16 @@ def _jli(xs: List[Int]) -> String:
     return out + "]"
 
 
+def _jlf(xs: List[Float64]) -> String:
+    # Float64 prints like Python's repr, which is also what json.dumps writes
+    var out = String("[")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += String(xs[i])
+    return out + "]"
+
+
 def _jls(xs: List[String]) -> String:
     var out = String("[")
     for i in range(len(xs)):

@@ -169,6 +169,16 @@ def _jli(xs: List[Int]) -> String:
     return out + "]"
 
 
+def _jlf(xs: List[Float64]) -> String:
+    # Float64 prints like Python's repr, which is also what json.dumps writes
+    var out = String("[")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += String(xs[i])
+    return out + "]"
+
+
 def _jls(xs: List[String]) -> String:
     var out = String("[")
     for i in range(len(xs)):
@@ -188,6 +198,8 @@ def json_of(text, t):
         return "_jb(%s)" % text
     if t == "list[int]":
         return "_jli(%s)" % text
+    if t == "list[float]":
+        return "_jlf(%s)" % text
     if t == "list[str]":
         return "_jls(%s)" % text
     raise Unsupported("JSON of %s" % t)
@@ -584,8 +596,8 @@ def convert(src):
                     fields += [("%s__%s" % (f.target.id, sf), st, sd) for sf, st, sd in models[f.annotation.id]]
                     continue
                 ft = ann_type(f.annotation)
-                if ft not in ("int", "float", "str", "bool", "list[int]", "list[str]"):
-                    raise Unsupported("model field %s.%s (int/float/str/bool/list[int]/list[str] only)" % (s.name, f.target.id))
+                if ft not in ("int", "float", "str", "bool", "list[int]", "list[float]", "list[str]"):
+                    raise Unsupported("model field %s.%s (int/float/str/bool/list[int|float|str] only)" % (s.name, f.target.id))
                 if ft.startswith("list[") and f.value is not None:
                     raise Unsupported("default of list field %s.%s" % (s.name, f.target.id))
                 if f.value is not None and not (isinstance(f.value, ast.Constant) and type(f.value.value).__name__ == ft):
@@ -718,7 +730,7 @@ def convert(src):
                     if fd is None:
                         conv.emit(3, "if %s == \"!missing\":" % raw)
                         conv.emit(4, "return String(\"422\")")
-                    dflt = {"list[int]": "List[Int]()", "list[str]": "List[String]()",
+                    dflt = {"list[int]": "List[Int]()", "list[float]": "List[Float64]()", "list[str]": "List[String]()",
                             "int": str(fd.value) if fd is not None and ft == "int" else "0",
                             "float": repr(fd.value) if fd is not None and ft == "float" else "0.0",
                             "str": "String(%s)" % q(fd.value) if fd is not None and ft == "str" else 'String("")',
@@ -729,11 +741,11 @@ def convert(src):
                         # a JSON array only (pydantic: no null, object or string); every item by the scalar rules
                         conv.emit(4, "var its = _jitems(%s)" % raw)
                         conv.emit(4, "for it in its:")
-                        if ft == "list[int]":
-                            conv.emit(5, "var u = _lax_num(it, True)")
+                        if ft in ("list[int]", "list[float]"):
+                            conv.emit(5, "var u = _lax_num(it, %s)" % ("True" if ft == "list[int]" else "False"))
                             conv.emit(5, "if u == \"!bad\":")
                             conv.emit(6, "return String(\"422\")")
-                            conv.emit(5, "%s.append(atol(u))" % v)
+                            conv.emit(5, "%s.append(%s(u))" % (v, "atol" if ft == "list[int]" else "atof"))
                         else:
                             conv.emit(5, "if not _jisstr(it):")
                             conv.emit(6, "return String(\"422\")")
