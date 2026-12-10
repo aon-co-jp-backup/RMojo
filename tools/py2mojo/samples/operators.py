@@ -14,6 +14,15 @@ class Money:
     def __rmul__(self, k: int) -> "Money":
         return Money(self.cents * k)
 
+    def __floordiv__(self, k: int) -> "Money":
+        return Money(self.cents // k)
+
+    def __mod__(self, k: int) -> "Money":
+        return Money(self.cents % k)
+
+    def __neg__(self) -> "Money":
+        return Money(-self.cents)
+
     def __lt__(self, other: "Money") -> bool:
         return self.cents < other.cents
 
@@ -37,6 +46,9 @@ class Vec:
 
     def __mul__(self, o: "Vec") -> "Vec":
         return Vec(self.x * o.x, self.y * o.y)
+
+    def __truediv__(self, k: float) -> "Vec":
+        return Vec(self.x / k, self.y / k)
 
     def __rmul__(self, k: float) -> "Vec":
         return Vec(self.x * k, self.y * k)
@@ -91,3 +103,11 @@ fee = Money(125)
 print(fee * 3, 4 * fee, 2 * fee + fee * 2)
 fee *= 10
 print(fee, 0.5 * pos, 2.0 * pos * Vec(1.0, 0.5))
+bill = Money(1000)
+print(bill // 3, bill % 300, -bill, -(bill // 4) + bill)
+pos /= 4.0
+print(pos, Vec(1.0, 3.0) / 0.5)
+try:
+    print(bill // 0)
+except Exception as e:
+    print("error:", e)

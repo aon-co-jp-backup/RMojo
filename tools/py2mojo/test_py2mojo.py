@@ -94,6 +94,10 @@ class Refuses(unittest.TestCase):
         self.assertIn("a.__mul__(3)", py2mojo.convert(mul + "a = P(1)\nprint((a * 3).x)\n"))
         self.bad(mul + "a = P(1)\nprint((3 * a).x)\n")     # no __rmul__
         self.bad(mul + "a = P(1)\nprint((a * 2.5).x)\n")   # float where int is annotated
+        self.bad(cls + "a = P(1)\nprint(not a)\n")          # truthiness of an object
+        self.bad(cls + "a = P(1)\nb = -a\n")                # no __neg__
+        neg = cls.replace("        self.x = x\n", "        self.x = x\n    def __neg__(self) -> \"P\":\n        return P(-self.x)\n")
+        self.assertIn("a.__neg__()", py2mojo.convert(neg + "a = P(1)\nprint((-a).x)\n"))
         # == needs the class's own __eq__; < and identity-like uses stay refused
         eq = cls.replace("        self.x = x\n", "        self.x = x\n    def __eq__(self, o: \"P\") -> bool:\n        return self.x == o.x\n")
         self.assertIn("not a.__eq__(b)", py2mojo.convert(eq + "a = P(1)\nb = P(1)\nprint(a != b)\n"))

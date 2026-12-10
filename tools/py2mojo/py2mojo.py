@@ -116,8 +116,10 @@ HELPERS = {
 CMP_OPS = {ast.Eq: ("__eq__", "__eq__"), ast.NotEq: ("__ne__", "__ne__"), ast.Lt: ("__lt__", "__gt__"),
            ast.Gt: ("__gt__", "__lt__"), ast.LtE: ("__le__", "__ge__"), ast.GtE: ("__ge__", "__le__")}
 CMP_DUNDERS = {"__eq__", "__ne__", "__lt__", "__gt__", "__le__", "__ge__"}
-ARITH_OPS = {ast.Add: "__add__", ast.Sub: "__sub__", ast.Mult: "__mul__"}
-RARITH_OPS = {ast.Add: "__radd__", ast.Sub: "__rsub__", ast.Mult: "__rmul__"}
+ARITH_OPS = {ast.Add: "__add__", ast.Sub: "__sub__", ast.Mult: "__mul__", ast.Div: "__truediv__",
+             ast.FloorDiv: "__floordiv__", ast.Mod: "__mod__"}
+RARITH_OPS = {ast.Add: "__radd__", ast.Sub: "__rsub__", ast.Mult: "__rmul__", ast.Div: "__rtruediv__",
+              ast.FloorDiv: "__rfloordiv__", ast.Mod: "__rmod__"}
 ARITH_DUNDERS = set(ARITH_OPS.values()) | set(RARITH_OPS.values())
 SCALAR = {"int": "Int", "str": "String", "bool": "Bool", "float": "Float64"}
 NUM = ("int", "float")
@@ -279,6 +281,10 @@ class Conv:
             a, ta = self.expr(n.operand, env)
             if isinstance(n.op, ast.USub) and ta in NUM:
                 return "(-%s)" % a, ta
+            if isinstance(n.op, ast.USub) and ta.startswith("cls:") and "__neg__" in self.classes[ta[4:]]["methods"]:
+                return "%s.__neg__()" % a, ta
+            if ta.startswith("cls:"):
+                raise Unsupported("unary %s on an object" % ast.unparse(n))  # `not obj` would need __bool__/__len__
             if isinstance(n.op, ast.Not):
                 return "(not %s)" % a, "bool"
             raise Unsupported("unary %s" % ast.unparse(n))
@@ -685,7 +691,7 @@ class Conv:
                 v, _ = self.expr(s.value, env)
                 self.emit(ind, "%s[%s] = %s" % (o, i, v))
                 return
-        if isinstance(s, ast.AugAssign) and isinstance(s.op, ast.Div):
+        if isinstance(s, ast.AugAssign) and isinstance(s.op, ast.Div) and not self.expr(s.target, env)[1].startswith("cls:"):
             tgt, tt = self.expr(s.target, env)
             if tt != "float":
                 raise Unsupported("/= on %s (would change the type)" % tt)
@@ -693,7 +699,7 @@ class Conv:
             v = self.zero_guard(s.op, s.value, v, False, "float")
             self.emit(ind, "%s /= %s" % (tgt, v))
             return
-        if isinstance(s, ast.AugAssign) and type(s.op) in BINOPS:
+        if isinstance(s, ast.AugAssign) and (type(s.op) in BINOPS or isinstance(s.op, ast.Div)):
             tgt, tt = self.expr(s.target, env)
             if tt.startswith("cls:"):
                 # without __iadd__ (refused), Python's `a += b` is `a = a.__add__(b)`: it rebinds to the new object
@@ -902,7 +908,11 @@ def collect_classes(tree, conv):
                     if isinstance(r, ast.Return) and not (isinstance(r.value, ast.Call) and isinstance(r.value.func, ast.Name)
                                                           and r.value.func.id == s.name):
                         raise Unsupported("%s.%s must return a new %s(...)" % (s.name, m.name, s.name))
-            if m.name.startswith("__") and m.name not in ("__init__", "__str__", "__len__") + tuple(CMP_DUNDERS) + tuple(ARITH_DUNDERS):
+            if m.name == "__neg__" and (len(a.args) != 1 or ann_type(m.returns) != "cls:" + s.name or any(
+                    isinstance(r, ast.Return) and not (isinstance(r.value, ast.Call) and isinstance(r.value.func, ast.Name)
+                                                       and r.value.func.id == s.name) for r in ast.walk(m))):
+                raise Unsupported("%s.__neg__ must be (self) -> %s returning a new %s(...)" % (s.name, s.name, s.name))
+            if m.name.startswith("__") and m.name not in ("__init__", "__str__", "__len__", "__neg__") + tuple(CMP_DUNDERS) + tuple(ARITH_DUNDERS):
                 raise Unsupported("special method %s.%s" % (s.name, m.name))
             methods[m.name] = m
         if "__init__" not in methods:
