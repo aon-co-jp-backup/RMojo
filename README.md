@@ -475,3 +475,15 @@ Situação: uma linguagem que busca compatibilidade com Mojo: sintaxe Python por
 - `fastapi2mojo.py`: body model fields may be `list[int]` or `list[str]`. Only a JSON array is accepted (`null`, a number, a string, an object, a trailing comma or a missing field give 422), and every item follows the rules of a single field (int takes the lax-mode `1.0`, `"2"`, `" 3 "`, `true` and `"1_0"` and rejects `1.5`; str takes only JSON strings, `\uXXXX` included). The new helper `_jitems` splits the array. Handlers may loop over the field, take `len` and return it as JSON; aliasing such as `ys = b.nums` is refused (Python shares the list, Mojo would copy it). Defaults for list fields and `list[float]` are not supported (refused).
 - **Measured**: the new sample `api_lists` (14 requests) **matches the real FastAPI 0.166.0 on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. All 15 samples MATCH on both. `test_py2mojo.py`: all 9 under WSL 3.12 and 8 under Windows 3.14 (one golden test skipped). RMojo itself is unchanged.
 - Not done: `list[float]`, defaults for list fields and changing a list field, quoted `"inf"`/`"nan"`, instances held in fields or lists.
+
+## 2026-12-11 追記(14): `list[float]` の欄と返却 / `list[float]` fields and responses
+**日本語**:
+- `fastapi2mojo.py`: 本文モデルに `list[float]` の欄を追加(要素は float の欄と同じ lax 規則: 整数・`"3.25"`・`" 4 "`・`true`・`"1_0.5"` を受け、`"x"`・`null` は 422)。戻り値の辞書で `list[float]`(欄そのもの、処理本体で作ったリスト)を返せる(補助関数 `_jlf`、Float64 の表記は Python の repr = `json.dumps` と同じ)。
+- **実測**: 新しい見本 `api_weights`(7要求: `[1.5, 2, 0.1, 0.2]` の合計 `3.8000000000000003`、`1e20`・`-0.0`・`2.5E-5`、lax の各形、422)が本物の FastAPI 0.166.0 と**実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致**。全16見本が両方で MATCH。`test_py2mojo.py` は WSL 3.12 で全9件・Windows 3.14 で8件成功。RMojo 本体は変更なし。
+- 調べて見送ったもの: 引用符つきの `"inf"`/`"nan"` は pydantic が受けるが、FastAPI の応答で返すと JSON にできず失敗する(標準の JSON に無限大が無いため)。受けて返さない場合だけ意味が保てるので、範囲が狭く今回は対応しない(422 のまま)。
+- 未対応: `list[bool]`、リストの欄の既定値・書き換え、`"inf"`/`"nan"`、インスタンスを欄・リストに持つ形。
+**English**:
+- `fastapi2mojo.py`: body models may now have `list[float]` fields (items follow the lax rules of float fields: integers, `"3.25"`, `" 4 "`, `true` and `"1_0.5"` are accepted; `"x"` and `null` give 422). A returned dict may contain a `list[float]` (the field itself or a list built in the handler), written by the helper `_jlf`; Float64 prints like Python's repr, which is what `json.dumps` writes.
+- **Measured**: the new sample `api_weights` (7 requests: the sum of `[1.5, 2, 0.1, 0.2]` is `3.8000000000000003`, `1e20`, `-0.0`, `2.5E-5`, the lax forms, 422s) **matches the real FastAPI 0.166.0 on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. All 16 samples MATCH on both. `test_py2mojo.py`: all 9 under WSL 3.12, 8 under Windows 3.14. RMojo itself is unchanged.
+- Looked at and deferred: pydantic accepts quoted `"inf"`/`"nan"`, but FastAPI fails when such a value is returned (standard JSON has no infinity). The meaning would only hold when the value is accepted and never returned, which is narrow, so it stays 422 for now.
+- Not done: `list[bool]`, defaults for list fields and changing them, `"inf"`/`"nan"`, instances held in fields or lists.
