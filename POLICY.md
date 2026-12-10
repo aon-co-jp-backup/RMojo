@@ -400,3 +400,13 @@
 - **Refused**: the truth value of an object such as `not obj` (it would need `__bool__`/`__len__`), and `-obj` for a class without `__neg__`.
 - **Measured**: the `operators` sample gained `//`, `%`, `-`, `-(bill // 4) + bill`, `/=`, float `/` and the division-by-zero error; **all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).
 - Not done: `__bool__`, `__hash__` (objects as dict keys), dynamic dispatch.
+
+## 2026-12-11 追記(28): オブジェクトの真偽値(`__bool__`・`__len__`) / Truth value of objects (`__bool__`, `__len__`)
+**日本語**:
+- py2mojo: `if obj:`・`while obj:`・`not obj`・`x if obj else y` を、Python の規則どおりに変換する: `__bool__(self) -> bool` があればそれ、無ければ `__len__() != 0`、どちらも無ければ常に真(生成形 `_known(obj, True)`)。`__bool__` の戻り値が `bool` でない定義は拒否。
+- **実測**: 新しい見本 `truthy`(`__bool__` の Account、`__len__` だけの Queue を `while q:` で空にする、どちらも無い Plain)を含む**全26見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(RMojo 本体は変更なし)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。
+- 見送り: `__hash__`(オブジェクトを辞書のキーに): Mojo の `Dict` のキーは `KeyElement`(ハッシュ・等価・コピー可)を満たす必要があり、Python の既定(同一性によるハッシュ)とも意味が違うため、設計が要る。動的な振り分けも引き続き見送り。
+**English**:
+- py2mojo: `if obj:`, `while obj:`, `not obj` and `x if obj else y` follow Python's rule: `__bool__(self) -> bool` if defined, else `__len__() != 0`, else always true (generated as `_known(obj, True)`). A `__bool__` whose return type is not `bool` is refused.
+- **Measured**: **all 26 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `truthy` (an Account with `__bool__`, a Queue with only `__len__` emptied by `while q:`, and a Plain class with neither). RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped.
+- Deferred: `__hash__` (objects as dict keys): Mojo's `Dict` keys must satisfy `KeyElement` (hashable, equality-comparable, copyable), and Python's default (identity hashing) means something else, so it needs a design. Dynamic dispatch also remains deferred.

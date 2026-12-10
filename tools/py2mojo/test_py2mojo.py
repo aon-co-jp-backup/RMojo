@@ -94,7 +94,9 @@ class Refuses(unittest.TestCase):
         self.assertIn("a.__mul__(3)", py2mojo.convert(mul + "a = P(1)\nprint((a * 3).x)\n"))
         self.bad(mul + "a = P(1)\nprint((3 * a).x)\n")     # no __rmul__
         self.bad(mul + "a = P(1)\nprint((a * 2.5).x)\n")   # float where int is annotated
-        self.bad(cls + "a = P(1)\nprint(not a)\n")          # truthiness of an object
+        # truthiness: __bool__, else __len__() != 0, else always true (as in Python)
+        self.assertIn("(not _known(a, True))", py2mojo.convert(cls + "a = P(1)\nprint(not a)\n"))
+        self.bad(cls.replace("        self.x = x\n", "        self.x = x\n    def __bool__(self) -> int:\n        return 1\n") + "print(1)\n")
         self.bad(cls + "a = P(1)\nb = -a\n")                # no __neg__
         neg = cls.replace("        self.x = x\n", "        self.x = x\n    def __neg__(self) -> \"P\":\n        return P(-self.x)\n")
         self.assertIn("a.__neg__()", py2mojo.convert(neg + "a = P(1)\nprint((-a).x)\n"))

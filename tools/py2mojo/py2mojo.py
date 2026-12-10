@@ -283,8 +283,10 @@ class Conv:
                 return "(-%s)" % a, ta
             if isinstance(n.op, ast.USub) and ta.startswith("cls:") and "__neg__" in self.classes[ta[4:]]["methods"]:
                 return "%s.__neg__()" % a, ta
+            if isinstance(n.op, ast.Not) and ta.startswith("cls:"):
+                return "(not %s)" % self.truth(a, ta), "bool"
             if ta.startswith("cls:"):
-                raise Unsupported("unary %s on an object" % ast.unparse(n))  # `not obj` would need __bool__/__len__
+                raise Unsupported("unary %s on an object" % ast.unparse(n))
             if isinstance(n.op, ast.Not):
                 return "(not %s)" % a, "bool"
             raise Unsupported("unary %s" % ast.unparse(n))
@@ -324,7 +326,7 @@ class Conv:
         if isinstance(n, ast.IfExp):
             a, ta = self.expr(n.body, env)
             b, _ = self.expr(n.orelse, env)
-            c, _ = self.expr(n.test, env)
+            c = self.cond(n.test, env)
             return "(%s if %s else %s)" % (a, c, b), ta
         if isinstance(n, ast.Subscript):
             copying, self.copying = getattr(self, "copying", False), False
@@ -397,6 +399,20 @@ class Conv:
     def _dict_lit(self, ks, vs, t):
         self.pending_dict = (ks, vs, t)
         return "__DICT_LITERAL__"
+
+    def truth(self, text, t):
+        """Python's truth value of an object: __bool__, else __len__() != 0, else always true."""
+        ms = self.classes[t[4:]]["methods"]
+        if "__bool__" in ms:
+            return "%s.__bool__()" % text
+        if "__len__" in ms:
+            return "(%s.__len__() != 0)" % text
+        self.need.add("_known")
+        return "_known(%s, True)" % text
+
+    def cond(self, node, env):
+        c, t = self.expr(node, env)
+        return self.truth(c, t) if (t or "").startswith("cls:") else c
 
     def to_str(self, text, t):
         if t in ("str", "exc"):
@@ -717,12 +733,12 @@ class Conv:
             self.emit(ind, "%s %s= %s" % (tgt, BINOPS[type(s.op)], v))
             return
         if isinstance(s, ast.If):
-            c, _ = self.expr(s.test, env)
+            c = self.cond(s.test, env)
             self.emit(ind, "if %s:" % c)
             self.body(s.body, env, ind + 1)
             while len(s.orelse) == 1 and isinstance(s.orelse[0], ast.If):
                 s = s.orelse[0]
-                c, _ = self.expr(s.test, env)
+                c = self.cond(s.test, env)
                 self.emit(ind, "elif %s:" % c)
                 self.body(s.body, env, ind + 1)
             if s.orelse:
@@ -730,7 +746,7 @@ class Conv:
                 self.body(s.orelse, env, ind + 1)
             return
         if isinstance(s, ast.While) and not s.orelse:
-            c, _ = self.expr(s.test, env)
+            c = self.cond(s.test, env)
             self.emit(ind, "while %s:" % c)
             self.body(s.body, env, ind + 1)
             return
@@ -912,7 +928,9 @@ def collect_classes(tree, conv):
                     isinstance(r, ast.Return) and not (isinstance(r.value, ast.Call) and isinstance(r.value.func, ast.Name)
                                                        and r.value.func.id == s.name) for r in ast.walk(m))):
                 raise Unsupported("%s.__neg__ must be (self) -> %s returning a new %s(...)" % (s.name, s.name, s.name))
-            if m.name.startswith("__") and m.name not in ("__init__", "__str__", "__len__", "__neg__") + tuple(CMP_DUNDERS) + tuple(ARITH_DUNDERS):
+            if m.name == "__bool__" and (len(a.args) != 1 or not (isinstance(m.returns, ast.Name) and m.returns.id == "bool")):
+                raise Unsupported("%s.__bool__ must be (self) -> bool" % s.name)
+            if m.name.startswith("__") and m.name not in ("__init__", "__str__", "__len__", "__neg__", "__bool__") + tuple(CMP_DUNDERS) + tuple(ARITH_DUNDERS):
                 raise Unsupported("special method %s.%s" % (s.name, m.name))
             methods[m.name] = m
         if "__init__" not in methods:
