@@ -28,6 +28,39 @@ class Unsupported(Exception):
 RAISABLE = {"Exception", "ValueError", "RuntimeError", "KeyError"}
 
 HELPERS = {
+    "_nz": '''def _nz(b: Int, msg: String) raises -> Int:
+    if b == 0:
+        raise Error(msg)
+    return b''',
+    "_nzf": '''def _nzf(b: Float64, msg: String) raises -> Float64:
+    if b == 0.0:
+        raise Error(msg)
+    return b''',
+    # Python str length / index count code points; Mojo strings are UTF-8 bytes
+    "_ulen": '''def _ulen(s: String) -> Int:
+    var b = s.as_bytes()
+    var n = 0
+    for i in range(len(b)):
+        if (Int(b[i]) & 192) != 128:
+            n += 1
+    return n''',
+    "_ustart": '''def _ustart(s: String, i: Int) -> Int:
+    var b = s.as_bytes()
+    var k = 0
+    for j in range(len(b)):
+        if (Int(b[j]) & 192) != 128:
+            if k == i:
+                return j
+            k += 1
+    return len(b)''',
+    "_uat": '''def _uat(s: String, i: Int) raises -> String:
+    var n = _ulen(s)
+    var k = i
+    if k < 0:
+        k += n
+    if k < 0 or k >= n:
+        raise Error("string index out of range")
+    return String(s[byte=_ustart(s, k):_ustart(s, k + 1)])''',
     "_repr_li": '''def _repr_li(xs: List[Int]) -> String:
     var out = String("[")
     for i in range(len(xs)):
@@ -58,6 +91,15 @@ def coerce(text, t, want):
     if want == "float" and t == "int":
         return "Float64(%s)" % text, "float"
     return text, t
+
+
+def zero_msg(expr):
+    """ZeroDivisionError text of this Python for `expr` (it changed between versions)."""
+    try:
+        eval(expr)
+    except ZeroDivisionError as e:
+        return str(e)
+    raise AssertionError(expr)
 
 
 def no_int_for_float(t, want, what):
@@ -147,9 +189,12 @@ class Conv:
                 # Python promotes int to float; `/` is always true division
                 a, _ = coerce(a, ta, "float")
                 b, _ = coerce(b, tb, "float")
+                b = self.zero_guard(n.op, n.right, b, ta == tb == "int", "float")
                 return "(%s %s %s)" % (a, "/" if isinstance(n.op, ast.Div) else BINOPS[type(n.op)], b), "float"
             if ta != tb or (ta == "str" and not isinstance(n.op, ast.Add)) or ta not in ("int", "str"):
                 raise Unsupported("binop %s" % ast.unparse(n))
+            if ta == "int":
+                b = self.zero_guard(n.op, n.right, b, True, "int")
             return "(%s %s %s)" % (a, BINOPS[type(n.op)], b), ta
         if isinstance(n, ast.UnaryOp):
             a, ta = self.expr(n.operand, env)
@@ -187,7 +232,8 @@ class Conv:
                 raise Unsupported("slice")
             i, _ = self.expr(n.slice, env)
             if tv == "str":
-                return "String(%s[byte=%s])" % (v, i), "str"
+                self.need.update(("_ustart", "_uat"))
+                return "_uat(%s, %s)" % (v, i), "str"
             return "%s[%s]" % (v, i), elem_type(tv)
         if isinstance(n, ast.List):
             if not n.elts:
@@ -223,6 +269,24 @@ class Conv:
             return self.call(n, env)
         raise Unsupported("expression %s" % ast.unparse(n))
 
+    def zero_guard(self, op, right, text, both_int, kind):
+        """Python raises ZeroDivisionError (Mojo would crash or give inf): divisors that are not a non-zero
+        literal go through _nz/_nzf, which raise Error with Python's exact message."""
+        if not isinstance(op, (ast.Div, ast.FloorDiv, ast.Mod)):
+            return text
+        if isinstance(right, ast.Constant) and isinstance(right.value, (int, float)) and right.value != 0:
+            return text
+        # the message is the one of the Python running the converter (3.12: "integer modulo by zero" ..., 3.14: "division by zero")
+        if isinstance(op, ast.Div):
+            msg = zero_msg("1 / 0" if both_int else "1.0 / 0.0")
+        elif kind == "int":
+            msg = zero_msg("1 // 0" if isinstance(op, ast.FloorDiv) else "1 % 0")
+        else:
+            msg = zero_msg("1.0 // 0.0" if isinstance(op, ast.FloorDiv) else "1.0 % 0.0")
+        fn = "_nz" if kind == "int" else "_nzf"
+        self.need.add(fn)
+        return "%s(%s, %s)" % (fn, text, q(msg))
+
     def _dict_lit(self, ks, vs, t):
         self.pending_dict = (ks, vs, t)
         return "__DICT_LITERAL__"
@@ -241,7 +305,10 @@ class Conv:
         if isinstance(f, ast.Name):
             if f.id == "len":
                 a, t = self.expr(n.args[0], env)
-                return ("%s.byte_length()" % a if t == "str" else "len(%s)" % a), "int"
+                if t == "str":
+                    self.need.add("_ulen")
+                    return "_ulen(%s)" % a, "int"  # code points, as Python's len()
+                return "len(%s)" % a, "int"
             if f.id in ("list", "dict") and len(n.args) == 1:
                 a, t = self.expr(n.args[0], env)
                 if not t.startswith(f.id + "["):
@@ -424,6 +491,7 @@ class Conv:
             if tt != "float":
                 raise Unsupported("/= on %s (would change the type)" % tt)
             v, _ = coerce(*self.expr(s.value, env), "float")
+            v = self.zero_guard(s.op, s.value, v, False, "float")
             self.emit(ind, "%s /= %s" % (tgt, v))
             return
         if isinstance(s, ast.AugAssign) and type(s.op) in BINOPS:
@@ -431,6 +499,7 @@ class Conv:
             v, tv = coerce(*self.expr(s.value, env), tt)
             if tt != tv:
                 raise Unsupported("augassign types")
+            v = self.zero_guard(s.op, s.value, v, False, tt)
             self.emit(ind, "%s %s= %s" % (tgt, BINOPS[type(s.op)], v))
             return
         if isinstance(s, ast.If):

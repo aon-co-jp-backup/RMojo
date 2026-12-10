@@ -171,8 +171,49 @@ fn mojo_spellings(line: &str) -> String {
         if c == '"' || c == '\'' {
             in_str = Some(c);
         } else if c == '[' && cs[i + 1..].starts_with(&['b', 'y', 't', 'e', '=']) {
-            out.push('[');
-            i += 6;
+            // `recv[byte=a:b]` / `recv[byte=i]` index UTF-8 bytes, not characters: call the byte methods of RMojo strings
+            let mut recv = String::new();
+            while let Some(p) = out.chars().last() {
+                if p.is_alphanumeric() || p == '_' || p == '.' {
+                    recv.insert(0, p);
+                    out.pop();
+                } else {
+                    break;
+                }
+            }
+            let (mut j, mut d, mut colon) = (i, 0i32, None);
+            while j < cs.len() {
+                match cs[j] {
+                    '[' | '(' | '{' => d += 1,
+                    ']' | ')' | '}' => {
+                        d -= 1;
+                        if d == 0 {
+                            break;
+                        }
+                    }
+                    ':' if d == 1 && colon.is_none() => colon = Some(j),
+                    _ => {}
+                }
+                j += 1;
+            }
+            if recv.is_empty() || j >= cs.len() {
+                out.push_str(&recv);
+                out.push('[');
+                i += 6;
+                continue;
+            }
+            let part = |a: usize, b: usize| mojo_spellings(cs[a..b].iter().collect::<String>().trim());
+            match colon {
+                Some(k) => {
+                    let a = part(i + 6, k);
+                    let b = part(k + 1, j);
+                    let a = if a.is_empty() { "0".to_string() } else { a };
+                    let b = if b.is_empty() { format!("{recv}.byte_length()") } else { b };
+                    out.push_str(&format!("{recv}.byte_slice({a}, {b})"));
+                }
+                None => out.push_str(&format!("{recv}.byte_at({})", part(i + 6, j))),
+            }
+            i = j + 1;
             continue;
         } else if c == '^' && i > 0 && (cs[i - 1].is_alphanumeric() || cs[i - 1] == '_' || cs[i - 1] == ')') {
             let next = cs.get(i + 1).copied().unwrap_or(' ');
@@ -327,7 +368,9 @@ mod tests {
     fn py2mojo_spellings() {
         assert_eq!(to_python("var a = List[Int]([1, 2])").unwrap(), "a = [1, 2]");
         assert_eq!(to_python("var a = List[Int]([1, 2], [3])").unwrap(), "a = [[1, 2], [3]]");
-        assert_eq!(to_python("    return String(t[byte=a:b])").unwrap(), "    return str(t[a:b])");
+        assert_eq!(to_python("    return String(t[byte=a:b])").unwrap(), "    return str(t.byte_slice(a, b))");
+        assert_eq!(to_python("x = s[byte=_f(s, k):_f(s, k + 1)]").unwrap(), "x = s.byte_slice(_f(s, k), _f(s, k + 1))");
+        assert_eq!(to_python("x = s[byte=i]").unwrap(), "x = s.byte_at(i)");
         assert_eq!(to_python("    return out^").unwrap(), "    return out");
         assert_eq!(to_python("print(\"x^ [byte=1]\", a ^ b)").unwrap(), "print(\"x^ [byte=1]\", a ^ b)");
     }

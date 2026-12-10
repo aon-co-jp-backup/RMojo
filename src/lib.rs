@@ -2952,6 +2952,18 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
         V::S(s) => Ok(match (name, a.as_slice()) {
             ("upper", []) => V::S(Rc::new(s.to_uppercase())),
             ("byte_length", []) => V::I(s.len() as i64),
+            // Mojo strings are UTF-8 bytes: `as_bytes()`, `s[byte=a:b]` (-> byte_slice) and `s[byte=i]` (-> byte_at)
+            ("as_bytes", []) => new_list(s.bytes().map(|b| V::I(b as i64)).collect()),
+            ("byte_slice", [V::I(a), V::I(b)]) => {
+                let n = s.len() as i64;
+                let (a, b) = ((*a).clamp(0, n) as usize, (*b).clamp(0, n) as usize);
+                V::S(Rc::new(if a < b { String::from_utf8_lossy(&s.as_bytes()[a..b]).into_owned() } else { String::new() }))
+            }
+            ("byte_at", [V::I(i)]) => {
+                let k = if *i < 0 { *i + s.len() as i64 } else { *i };
+                let b = s.as_bytes().get(k as usize).filter(|_| k >= 0).ok_or("IndexError: string index out of range")?;
+                V::S(Rc::new(String::from_utf8_lossy(&[*b]).into_owned()))
+            }
             ("lower", []) => V::S(Rc::new(s.to_lowercase())),
             ("strip", []) => V::S(Rc::new(s.trim().to_string())),
             ("startswith", [V::S(p)]) => V::B(s.starts_with(p.as_str())),

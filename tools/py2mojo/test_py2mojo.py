@@ -12,6 +12,9 @@ import py2mojo  # noqa: E402
 from py2mojo import Unsupported  # noqa: E402
 
 
+@unittest.skipUnless(py2mojo.zero_msg("1 % 0") == "integer modulo by zero",
+                     "samples/*.mojo hold the ZeroDivisionError texts of Python 3.12 (the WSL reference); "
+                     "Python 3.14 words them differently. verify_rmojo.py re-converts with this Python instead.")
 class Golden(unittest.TestCase):
     def test_samples_match_committed_mojo(self):
         for src in sorted((here / "samples").glob("*.py")):

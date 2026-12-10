@@ -21,6 +21,15 @@ def _repr_ls(xs: List[String]) -> String:
     return out + "]"
 
 
+def _ulen(s: String) -> Int:
+    var b = s.as_bytes()
+    var n = 0
+    for i in range(len(b)):
+        if (Int(b[i]) & 192) != 128:
+            n += 1
+    return n
+
+
 def evens_squared(n: Int) raises -> List[Int]:
     var out = List[Int]()
     for i in range(n):
@@ -33,11 +42,11 @@ def main() raises:
     var words = List[String]([String("apple"), String("kiwi"), String("banana"), String("fig"), String("cherry")])
     var lengths = List[Int]()
     for w in words:
-        lengths.append(w.byte_length())
+        lengths.append(_ulen(w))
     print(_repr_li(lengths))
     var long_upper = List[String]()
     for w in words:
-        if (w.byte_length() > 4):
+        if (_ulen(w) > 4):
             long_upper.append(w.upper())
     print(_repr_ls(long_upper))
     print(_repr_li(evens_squared(10)))
@@ -49,7 +58,7 @@ def main() raises:
     print(_repr_li(pairs))
     var by_len = Dict[String, Int]()
     for w in words:
-        by_len[w] = w.byte_length()
+        by_len[w] = _ulen(w)
     for k in by_len.keys():
         var v = by_len[k]
         print(k, v)
