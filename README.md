@@ -513,3 +513,15 @@ Situação: uma linguagem que busca compatibilidade com Mojo: sintaxe Python por
 - **Fix of an existing bug**: Python's `str(KeyError("m"))` is `'m'` (the repr, with quotes), but the converter dropped the quotes (found by measuring the new sample). The `KeyError` message now goes through the helper `_repr_s`, which picks quotes and escapes like Python's repr.
 - **Measured**: **all 18 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `roster` (changing list elements, a League holding a list of Players, `mut` propagation, `KeyError`). RMojo itself is unchanged. `test_py2mojo.py`: all 9 under WSL 3.12 and 8 under Windows 3.14 (refusal tests added).
 - Not done: changing an element inside `for p in ps:` (Mojo's read-only reference stops it with a compile error; nothing is silently mis-converted), dicts of instances, inheritance and special methods.
+
+## 2026-12-11 追記(17): ループの中でリストの要素を変える / Changing list elements inside a loop
+**日本語**:
+- py2mojo: `for p in ps:` の本体で要素を変える(`p.score += 1`・`p.win()`・`p.name = …`)とき、Python のループ名は要素そのものなので、Mojo では `for ref p in ps:`(書き換えできる参照)にする。読むだけのループは従来どおり既定の読み取り参照(`for p in ps:`)。`self.players` を回して要素を変えるメソッドは `mut self`、引数の `lg.players` を回して変える関数は `mut lg` になる。
+- RMojo 本体: `src/mojo_syntax.rs` で `for ref x in xs:` を `for x in xs:` に読み替える(RMojo のループ名は元から要素そのもの)。試験 `py2mojo_spellings` に追加。
+- **実測**: 見本 `roster` に、ループでの変更(ローカルのリスト・メソッド内・関数の引数経由)を足し、**全18見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**。回帰: `tests/run.py` 差分0、`cargo test` 成功(12件+4件)、`test_py2mojo.py` は WSL 3.12 で全9件・Windows 3.14 で8件成功(`for ref` の生成形の試験を追加)。
+- 未対応: インスタンスの辞書、継承・特殊メソッド。
+**English**:
+- py2mojo: when the body of `for p in ps:` changes the element (`p.score += 1`, `p.win()`, `p.name = …`), the Python loop name is the element itself, so Mojo gets `for ref p in ps:` (a writable reference). Loops that only read keep Mojo's default read-only reference (`for p in ps:`). A method that changes elements while looping over `self.players` takes `mut self`, and a function looping over a parameter's `lg.players` takes `mut lg`.
+- RMojo itself: `src/mojo_syntax.rs` reads `for ref x in xs:` as `for x in xs:` (RMojo's loop names already are the elements). Added to the `py2mojo_spellings` test.
+- **Measured**: the `roster` sample gained changes inside loops (a local list, inside a method, through a function parameter), and **all 18 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. Regressions: `tests/run.py` 0 differences, `cargo test` passed (12 + 4), `test_py2mojo.py` all 9 under WSL 3.12 and 8 under Windows 3.14 (a test for the generated `for ref` added).
+- Not done: dicts of instances, inheritance and special methods.
