@@ -1,0 +1,12 @@
+POST /flags {"name": "a", "on": true, "bits": [true, false, true]} 200 {"name":"a","on":true,"strict":false,"count":2,"bits":[true,false,true],"flipped":[false,true,false]}
+POST /flags {"name": "b", "on": 0, "bits": [], "strict": "yes"} 200 {"name":"b","on":false,"strict":true,"count":0,"bits":[],"flipped":[]}
+POST /flags {"name": "c", "on": "ON", "bits": [1, 0, 1.0, 1e0, -0, "t", "F", "y", "No", "off", "1", "0", "True"]} 200 {"name":"c","on":true,"strict":false,"count":7,"bits":[true,false,true,true,false,true,false,true,false,false,true,false,true],"flipped":[false,true,false,false,true,false,true,false,true,true,false,true,false]}
+POST /flags {"name": "d", "on": "Off", "bits": [true], "strict": "n"} 200 {"name":"d","on":false,"strict":false,"count":1,"bits":[true],"flipped":[false]}
+POST /flags {"name": "e", "on": 2, "bits": []} 422
+POST /flags {"name": "f", "on": true, "bits": [0.5]} 422
+POST /flags {"name": "g", "on": " true ", "bits": []} 422
+POST /flags {"name": "h", "on": true, "bits": ["01"]} 422
+POST /flags {"name": "i", "on": null, "bits": []} 422
+POST /flags {"name": "j", "on": true, "bits": [""]} 422
+POST /flags {"name": "k", "on": true, "bits": true} 422
+POST /flags {"name": "l", "bits": []} 422

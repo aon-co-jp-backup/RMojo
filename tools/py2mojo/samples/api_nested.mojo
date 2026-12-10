@@ -134,6 +134,15 @@ def _jli(xs: List[Int]) -> String:
     return out + "]"
 
 
+def _jlb(xs: List[Bool]) -> String:
+    var out = String("[")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += _jb(xs[i])
+    return out + "]"
+
+
 def _jlf(xs: List[Float64]) -> String:
     # Float64 prints like Python's repr, which is also what json.dumps writes
     var out = String("[")
@@ -364,6 +373,28 @@ def _jitems(s: String) -> List[String]:
     return out^
 
 
+def _lax_bool(raw: String) raises -> String:
+    # pydantic lax mode (measured): true/false, the numbers 0 and 1 (also 1.0, 1e0, -0), and the strings
+    # 0/1/off/on/f/t/false/true/n/y/no/yes in any case; anything else is a validation error
+    if raw == "true" or raw == "false":
+        return String("1") if raw == "true" else String("0")
+    if _is_num(raw):
+        var f = atof(raw)
+        if f == 1.0:
+            return String("1")
+        if f == 0.0:
+            return String("0")
+        return String("!bad")
+    if not _jisstr(raw):
+        return String("!bad")
+    var w = _junq(raw).lower()
+    if w == "1" or w == "on" or w == "t" or w == "true" or w == "y" or w == "yes":
+        return String("1")
+    if w == "0" or w == "off" or w == "f" or w == "false" or w == "n" or w == "no":
+        return String("0")
+    return String("!bad")
+
+
 def _jisstr(raw: String) -> Bool:
     return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
 
@@ -517,9 +548,10 @@ def handle(method: String, target: String, body: String) raises -> String:
                 return String("422")
             var a_user__vip = False
             if r_user__vip != "!missing":
-                if r_user__vip != "true" and r_user__vip != "false":
+                var u = _lax_bool(r_user__vip)
+                if u == "!bad":
                     return String("422")
-                a_user__vip = r_user__vip == "true"
+                a_user__vip = u == "1"
             return h_create_user(a_user__name, a_user__age, a_user__home__city, a_user__home__zip, a_user__home__geo__lat, a_user__home__geo__lng, a_user__vip)
     if path_matched:
         return String("405 {\"detail\":\"Method Not Allowed\"}")

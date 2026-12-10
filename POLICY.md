@@ -286,3 +286,15 @@
 - RMojo itself: `ref r = x` is read as the builtin `__ref`, which skips the Mojo-mode copy on assignment (`src/mojo_syntax.rs`, `src/lib.rs`).
 - **Measured**: **all 19 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `registry` (a Bank holding a dict of Accounts, `KeyError`, exceptions). Regressions: `tests/run.py` 0 differences, `cargo test` passed (12 + 4), `test_py2mojo.py` all 9 under WSL 3.12 and 8 under Windows 3.14.
 - Not done: inheritance and special methods, `list[bool]`.
+
+## 2026-12-11 追記(19): bool 欄の lax モードと `list[bool]` / Lax-mode bool fields and `list[bool]`
+**日本語**:
+- **実測で見つけた既存の食い違いを修正**: WSL の pydantic で確かめたところ、lax モードの bool 欄は `true`/`false` のほか、数値の `1`・`0`(`1.0`・`1e0`・`-0` も)と、文字列の `0/1/off/on/f/t/false/true/n/y/no/yes`(大文字小文字は問わない)を受ける。`2`・`0.5`・`" true "`・`"01"`・`""`・`null` は 422。これまでの変換は `true`/`false` しか受けていなかったため、補助関数 `_lax_bool` で同じ規則にした。
+- `fastapi2mojo.py`: 本文モデルの `list[bool]` 欄(要素は同じ lax 規則)と、`list[bool]` の返却(`_jlb`)に対応。
+- **実測**: 新しい見本 `api_flags`(12要求)を含む**全20見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**。API の見本は本物の FastAPI 0.166.0 の出力と比べた。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。
+- 未対応: 継承・特殊メソッド。
+**English**:
+- **An existing mismatch found by measurement, now fixed**: checked against pydantic in WSL, a lax-mode bool field accepts `true`/`false`, the numbers `1` and `0` (also `1.0`, `1e0`, `-0`), and the strings `0/1/off/on/f/t/false/true/n/y/no/yes` in any case. `2`, `0.5`, `" true "`, `"01"`, `""` and `null` give 422. The converter only took `true`/`false`; the helper `_lax_bool` now follows the same rules.
+- `fastapi2mojo.py`: body models may have `list[bool]` fields (items follow the same lax rules), and handlers may return a `list[bool]` (`_jlb`).
+- **Measured**: **all 20 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_flags` (12 requests). The API samples are compared with the real FastAPI 0.166.0 output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.
+- Not done: inheritance and special methods.

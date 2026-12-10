@@ -92,10 +92,9 @@ class Refuses(unittest.TestCase):
 
     def test_body_model_limits(self):
         head = "from fastapi import FastAPI\nfrom pydantic import BaseModel\napp = FastAPI()\n"
-        # list[bool] fields, list defaults, aliasing a list field, an int default on a float field,
+        # list defaults, aliasing a list field, an int default on a float field,
         # and two body models are not supported
-        for src in ("class M(BaseModel):\n    x: list[bool]\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
-                    "class M(BaseModel):\n    x: list[int] = []\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
+        for src in (                    "class M(BaseModel):\n    x: list[int] = []\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
                     "class M(BaseModel):\n    x: list[int]\n@app.post('/m')\ndef m(b: M):\n    ys = b.x\n    return {'x': 1}\n",
                     "class M(BaseModel):\n    x: float = 1\n@app.post('/m')\ndef m(b: M):\n    return {'x': 1}\n",
                     # a nested model used as a whole, and a nested model with a default
