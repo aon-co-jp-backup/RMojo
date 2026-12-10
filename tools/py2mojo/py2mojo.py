@@ -7,7 +7,8 @@ Converts a small, honest subset of Python into Mojo:
   - list literals / append / len / index / index assignment, dict literals / get-set / `in`
   - print(...) of scalars, f-strings (plain `{expr}` only), str(), int(), + - * // % and comparisons
   - top-level statements become `def main()`
-Anything else (classes, floats, imports, comprehensions, try, lambda, printing a list ...)
+  - float (Float64; print matches Python), raise X("msg"), try with one bare / `except Exception` handler, printing list[int]/list[str]
+Anything else (classes, imports, comprehensions, typed except, finally, lambda, ...)
 raises `Unsupported` and the file is reported as TODO instead of being mis-converted.
 
 使い方 / usage:
@@ -47,7 +48,21 @@ HELPERS = {
 }
 
 
-SCALAR = {"int": "Int", "str": "String", "bool": "Bool"}
+SCALAR = {"int": "Int", "str": "String", "bool": "Bool", "float": "Float64"}
+NUM = ("int", "float")
+
+
+def coerce(text, t, want):
+    """int inside float arithmetic: Python promotes it, Mojo needs Float64(...)."""
+    if want == "float" and t == "int":
+        return "Float64(%s)" % text, "float"
+    return text, t
+
+
+def no_int_for_float(t, want, what):
+    """Python annotations convert nothing: `x: float = 1` keeps an int (prints 1, not 1.0). Refuse instead of guessing."""
+    if want == "float" and t == "int":
+        raise Unsupported("int given where float is annotated (%s); write a float literal such as 1.0" % what)
 
 
 def ann_type(node):
@@ -113,6 +128,8 @@ class Conv:
                 return str(n.value), "int"
             if isinstance(n.value, str):
                 return "String(%s)" % q(n.value), "str"
+            if isinstance(n.value, float):
+                return "Float64(%r)" % n.value, "float"
             raise Unsupported("constant %r" % (n.value,))
         if isinstance(n, ast.Name):
             if n.id not in env:
@@ -122,16 +139,21 @@ class Conv:
                 # Python would alias the same list/dict; Mojo would copy. Refuse instead of changing meaning.
                 raise Unsupported("aliasing %s (write list(%s) / dict(%s) to copy)" % (n.id, n.id, n.id))
             return n.id, t
-        if isinstance(n, ast.BinOp) and type(n.op) in BINOPS:
+        if isinstance(n, ast.BinOp) and (type(n.op) in BINOPS or isinstance(n.op, ast.Div)):
             a, ta = self.expr(n.left, env)
             b, tb = self.expr(n.right, env)
+            if ta in NUM and tb in NUM and ("float" in (ta, tb) or isinstance(n.op, ast.Div)):
+                # Python promotes int to float; `/` is always true division
+                a, _ = coerce(a, ta, "float")
+                b, _ = coerce(b, tb, "float")
+                return "(%s %s %s)" % (a, "/" if isinstance(n.op, ast.Div) else BINOPS[type(n.op)], b), "float"
             if ta != tb or (ta == "str" and not isinstance(n.op, ast.Add)) or ta not in ("int", "str"):
                 raise Unsupported("binop %s" % ast.unparse(n))
             return "(%s %s %s)" % (a, BINOPS[type(n.op)], b), ta
         if isinstance(n, ast.UnaryOp):
             a, ta = self.expr(n.operand, env)
-            if isinstance(n.op, ast.USub) and ta == "int":
-                return "(-%s)" % a, "int"
+            if isinstance(n.op, ast.USub) and ta in NUM:
+                return "(-%s)" % a, ta
             if isinstance(n.op, ast.Not):
                 return "(not %s)" % a, "bool"
             raise Unsupported("unary %s" % ast.unparse(n))
@@ -140,15 +162,18 @@ class Conv:
             return "(" + op.join(self.expr(v, env)[0] for v in n.values) + ")", "bool"
         if isinstance(n, ast.Compare):
             parts = []
-            left, _ = self.expr(n.left, env)
+            left, tl = self.expr(n.left, env)
             for op, c in zip(n.ops, n.comparators):
                 if type(op) not in CMPOPS:
                     raise Unsupported("compare %s" % ast.unparse(n))
                 r, tr = self.expr(c, env)
+                if tl in NUM and tr in NUM and tl != tr:
+                    left, _ = coerce(left, tl, "float")
+                    r, _ = coerce(r, tr, "float")
                 if isinstance(op, (ast.In, ast.NotIn)) and not tr.startswith("dict[") and not tr.startswith("list["):
                     raise Unsupported("in %s" % tr)
                 parts.append("%s %s %s" % (left, CMPOPS[type(op)], r))
-                left = r
+                left, tl = r, tr
             return "(" + " and ".join(parts) + ")", "bool"
         if isinstance(n, ast.IfExp):
             a, ta = self.expr(n.body, env)
@@ -204,7 +229,7 @@ class Conv:
     def to_str(self, text, t):
         if t in ("str", "exc"):
             return text
-        if t in ("int", "bool"):
+        if t in ("int", "bool", "float"):
             return "String(%s)" % text
         raise Unsupported("str() of %s" % t)
 
@@ -226,14 +251,27 @@ class Conv:
             if f.id == "int":
                 a, t = self.expr(n.args[0], env)
                 return ("atol(%s)" % a if t == "str" else "Int(%s)" % a), "int"
+            if f.id == "float" and len(n.args) == 1:
+                a, t = self.expr(n.args[0], env)
+                return ("atof(%s)" % a if t == "str" else "Float64(%s)" % a), "float"
+            if f.id == "round" and len(n.args) == 1:
+                a, t = self.expr(n.args[0], env)
+                if t != "float":
+                    raise Unsupported("round of %s" % t)
+                return "Int(round(%s))" % a, "int"  # both round half to even; Python returns int
             if f.id in ("abs", "min", "max"):
                 args = [self.expr(a, env) for a in n.args]
-                if any(t != "int" for _, t in args):
+                if any(t not in NUM for _, t in args):
                     raise Unsupported(f.id)
-                return "%s(%s)" % (f.id, ", ".join(a for a, _ in args)), "int"
+                rt = "float" if any(t == "float" for _, t in args) else "int"
+                return "%s(%s)" % (f.id, ", ".join(coerce(a, t, rt)[0] for a, t in args)), rt
             if f.id in self.funcs:
                 pts, rt = self.funcs[f.id]
-                args = [self.expr(a, env, pt)[0] for a, pt in zip(n.args, pts)]
+                args = []
+                for a, pt in zip(n.args, pts):
+                    txt, t = self.expr(a, env, pt)
+                    no_int_for_float(t, pt, "argument of %s" % f.id)
+                    args.append(txt)
                 return "%s(%s)" % (f.id, ", ".join(args)), rt
             raise Unsupported("call %s" % f.id)
         if isinstance(f, ast.Attribute):
@@ -261,6 +299,7 @@ class Conv:
     def assign_value(self, ind, target, value_node, env, want=None, declare=False):
         self.pending_dict = None
         v, t = self.copy_expr(value_node, env, want)
+        no_int_for_float(t, want, target)
         if self.pending_dict is not None:
             ks, vs, t = self.pending_dict
             self.emit(ind, "%s%s = %s()" % ("var " if declare else "", target, mojo_type(t)))
@@ -328,9 +367,16 @@ class Conv:
                 v, _ = self.expr(s.value, env)
                 self.emit(ind, "%s[%s] = %s" % (o, i, v))
                 return
+        if isinstance(s, ast.AugAssign) and isinstance(s.op, ast.Div):
+            tgt, tt = self.expr(s.target, env)
+            if tt != "float":
+                raise Unsupported("/= on %s (would change the type)" % tt)
+            v, _ = coerce(*self.expr(s.value, env), "float")
+            self.emit(ind, "%s /= %s" % (tgt, v))
+            return
         if isinstance(s, ast.AugAssign) and type(s.op) in BINOPS:
             tgt, tt = self.expr(s.target, env)
-            v, tv = self.expr(s.value, env)
+            v, tv = coerce(*self.expr(s.value, env), tt)
             if tt != tv:
                 raise Unsupported("augassign types")
             self.emit(ind, "%s %s= %s" % (tgt, BINOPS[type(s.op)], v))
@@ -358,7 +404,8 @@ class Conv:
             if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "range" and isinstance(s.target, ast.Name):
                 args = [self.expr(a, env)[0] for a in it.args]
                 env[s.target.id] = "int"
-                self.emit(ind, "for %s in range(%s):" % (s.target.id, ", ".join(args)))
+                used = any(isinstance(x, ast.Name) and x.id == s.target.id for b in s.body for x in ast.walk(b))
+                self.emit(ind, "for %s in range(%s):" % (s.target.id if used else "_", ", ".join(args)))
                 self.body(s.body, env, ind + 1)
                 return
             if isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) and it.func.attr == "items" \
@@ -394,7 +441,9 @@ class Conv:
                         raise Unsupported("returning parameter %s (aliasing)" % v.id)
                     self.emit(ind, "return %s^" % v.id)
                 else:
-                    self.emit(ind, "return %s" % self.copy_expr(v, env, self.ret)[0])
+                    txt, t = self.copy_expr(v, env, self.ret)
+                    no_int_for_float(t, self.ret, "return")
+                    self.emit(ind, "return %s" % txt)
             return
         if isinstance(s, ast.Break):
             self.emit(ind, "break")

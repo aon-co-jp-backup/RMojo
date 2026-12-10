@@ -30,7 +30,10 @@ class Refuses(unittest.TestCase):
         self.bad("def f(xs: list[int]) -> int:\n    ys = xs\n    ys.append(1)\n    return len(ys)\nprint(f([1]))\n")
 
     def test_float_print_of_list_class(self):
-        self.bad("print(1.5)\n")
+        # floats are supported, but an int where a float is annotated is refused (Python keeps the int)
+        self.bad("x: float = 1\nprint(x)\n")
+        self.bad("def f() -> float:\n    return 0\nprint(f())\n")
+        self.bad("def g(a: float) -> float:\n    return a\nprint(g(2))\n")
         self.bad("print([[1], [2]])\n")
         self.bad("class A:\n    pass\n")
 
