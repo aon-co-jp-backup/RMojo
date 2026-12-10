@@ -617,3 +617,15 @@ Situação: uma linguagem que busca compatibilidade com Mojo: sintaxe Python por
   - Community attempts (type erasure with vtables; sources https://forum.modular.com/t/implementing-runtime-polymorphism-in-mojo/2486 , https://github.com/liuzhishan/mojo-dynamic-dispatch ): read only, no code copied; they are older and were not checked against current Mojo.
   - **Decision**: keep the current rule that avoids mis-conversion (assigning a subclass to a base-class name is refused). A `Variant`-based expansion waits for a design that keeps Python's sharing (list elements held by reference).
 - **Measured**: **all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `kinds` (`isinstance` over three levels of inheritance, tuples, `bool`/`int`, `list`, inside a function and a loop). RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped.
+
+## 2026-12-11 追記(25): オブジェクトの `+=` と、メソッドのオブジェクト引数 / `+=` on objects, and object arguments of methods
+**日本語**:
+- py2mojo: `__iadd__` の無いクラスでの `a += b`・`a -= b`・`a *= b` は、Python と同じく `a = a.__add__(b)`(新しいオブジェクトへの付け替え)に変換する。ローカル変数・欄(`self.total += m`)の両方で使える。`__iadd__` などの定義は従来どおり拒否。
+- メソッドの引数にインスタンスを取れるようにした(これまでは一律に拒否)。Mojo の既定(読み取り専用の参照)で渡すので、**引数を変える・欄やリストにしまう・別名にする・そのまま返す形は拒否**(Python では呼び出し元と同じ物を共有するため)。読むだけなら可(`self.y = p.x`、`self.total += m`)。
+- **実測**: 見本 `operators` に Wallet(`take(self, m: Money)` と `self.total += m`)と、ローカルの `+=`・`-=`・`*=` を足し、**全25見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(RMojo 本体は変更なし)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(メソッドの引数の可否の試験を追加)。
+- 未対応: 型の違う相手との演算(`__radd__`、`Money * 3` など)、`__hash__`、動的な振り分け。
+**English**:
+- py2mojo: for a class without `__iadd__`, `a += b`, `a -= b` and `a *= b` become `a = a.__add__(b)` (rebinding to the new object), as in Python. This works for local variables and fields (`self.total += m`). Defining `__iadd__` and the like is still refused.
+- Methods may now take instance arguments (previously always refused). They are passed as Mojo's default read-only reference, so **changing the argument, storing it in a field or list, aliasing it or returning it is refused** (in Python it is the caller's own object). Reading it is fine (`self.y = p.x`, `self.total += m`).
+- **Measured**: the `operators` sample gained a Wallet (`take(self, m: Money)` with `self.total += m`) and local `+=`, `-=`, `*=`; **all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for allowed and refused method arguments added).
+- Not done: mixed-type operands (`__radd__`, `Money * 3` ...), `__hash__`, dynamic dispatch.
