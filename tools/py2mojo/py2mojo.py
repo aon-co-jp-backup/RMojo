@@ -83,6 +83,9 @@ HELPERS = {
         out += q + xs[i] + q
     return out + "]"''',
     # Python's repr(str) for the common characters (str(KeyError(m)) is repr(m))
+    # isinstance is decided when converting; reading x keeps the name used and the result opaque to dead-code warnings
+    "_known": '''def _known[T: AnyType](x: T, b: Bool) -> Bool:
+    return b''',
     "_repr_s": '''def _repr_s(s: String) -> String:
     var q = String("'")
     if "'" in s and not ("\\"" in s):
@@ -397,6 +400,28 @@ class Conv:
             raise Unsupported("keyword arguments")
         f = n.func
         if isinstance(f, ast.Name):
+            if f.id == "isinstance" and len(n.args) == 2:
+                # every name has one exact static type (a base-class name never holds a subclass object: refused
+                # elsewhere), so isinstance is known when converting; the argument has no side effects to keep
+                if not isinstance(n.args[0], (ast.Name, ast.Attribute, ast.Subscript)):
+                    raise Unsupported("isinstance of an expression with possible side effects")
+                xv, t = self.expr(n.args[0], env)
+                kinds = n.args[1].elts if isinstance(n.args[1], ast.Tuple) else [n.args[1]]
+                hit = False
+                for k in kinds:
+                    if not isinstance(k, ast.Name) or (k.id not in SCALAR and k.id not in KNOWN_CLASSES
+                                                       and k.id not in ("list", "dict")):
+                        raise Unsupported("isinstance against %s" % ast.unparse(k))
+                    if k.id in KNOWN_CLASSES and t.startswith("cls:"):
+                        hit |= k.id == t[4:] or k.id in ANCESTORS.get(t[4:], set())
+                    elif k.id in ("list", "dict"):
+                        hit |= t.startswith(k.id + "[")
+                    elif k.id == "int":
+                        hit |= t in ("int", "bool")  # bool is a subclass of int in Python
+                    else:
+                        hit |= t == k.id
+                self.need.add("_known")
+                return "_known(%s, %s)" % (xv, "True" if hit else "False"), "bool"
             if f.id == "len":
                 a, t = self.expr(n.args[0], env)
                 if t.startswith("cls:"):
@@ -1058,6 +1083,9 @@ def is_super_call(n, attr):
             and n.func.value.func.id == "super" and not n.func.value.args)
 
 
+ANCESTORS = {}  # class -> every base class above it, kept after flattening for isinstance
+
+
 def flatten_inheritance(tree):
     """Mojo structs have no inheritance, so a subclass becomes a standalone struct: the parent's methods are copied in
     (the subclass's own definitions win) and `super().__init__(a, b)` is replaced by the parent's __init__ body with its
@@ -1073,6 +1101,7 @@ def flatten_inheritance(tree):
             if len(s.bases) != 1 or not isinstance(s.bases[0], ast.Name) or s.bases[0].id not in classes or s.keywords:
                 raise Unsupported("class %s: only one base class defined earlier in the file" % s.name)
             parent = classes[s.bases[0].id]
+            ANCESTORS[s.name] = {s.bases[0].id} | ANCESTORS.get(s.bases[0].id, set())
             own = {m.name for m in s.body if isinstance(m, ast.FunctionDef)}
             ok = {id(c.func.value) for m in s.body if isinstance(m, ast.FunctionDef) and m.name == "__init__"
                   for st in m.body if isinstance(st, ast.Expr) and is_super_call(st.value, "__init__")
@@ -1112,6 +1141,7 @@ def flatten_inheritance(tree):
 
 def convert(src):
     tree = ast.parse(src)
+    ANCESTORS.clear()
     flatten_inheritance(tree)
     KNOWN_CLASSES.clear()
     KNOWN_CLASSES.update(s.name for s in tree.body if isinstance(s, ast.ClassDef))

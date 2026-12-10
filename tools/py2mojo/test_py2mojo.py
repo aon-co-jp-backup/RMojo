@@ -99,6 +99,11 @@ class Refuses(unittest.TestCase):
                      "a: A = B(1)\nprint(a.f())\n",
                      "class C(A):\n    def f(self) -> int:\n        return super().f()\n"):
             self.bad(base + tail)
+        # isinstance is decided statically from the exact type (bool counts as int, as in Python)
+        out = py2mojo.convert(base + "b = B(1)\nn = True\nprint(isinstance(b, A), isinstance(n, int))\n")
+        self.assertIn("_known(b, True)", out)
+        self.assertIn("_known(n, True)", out)
+        self.bad(base + "print(isinstance(B(1), A))\n")
         self.bad("class L:\n    def __init__(self):\n        self.xs: list[int] = []\nl = L()\nys = l.xs\n")
 
     def test_unannotated_param(self):
