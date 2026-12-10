@@ -82,6 +82,31 @@ HELPERS = {
             q = String("\\"")
         out += q + xs[i] + q
     return out + "]"''',
+    # Python's repr(str) for the common characters (str(KeyError(m)) is repr(m))
+    "_repr_s": '''def _repr_s(s: String) -> String:
+    var q = String("'")
+    if "'" in s and not ("\\"" in s):
+        q = String("\\"")
+    var out = q
+    var b = s.as_bytes()
+    var start = 0
+    for i in range(len(b)):
+        var c = Int(b[i])
+        if c == 92 or c == 10 or c == 9 or c == 13 or (c == 39 and q == "'"):
+            out += String(s[byte=start:i])
+            if c == 92:
+                out += "\\\\\\\\"
+            elif c == 10:
+                out += "\\\\n"
+            elif c == 9:
+                out += "\\\\t"
+            elif c == 13:
+                out += "\\\\r"
+            else:
+                out += "\\\\'"
+            start = i + 1
+    out += String(s[byte=start:len(b)])
+    return out + q''',
 }
 
 
@@ -126,6 +151,8 @@ def ann_type(node):
         base = node.value.id
         if base == "list" and isinstance(node.slice, ast.Name) and node.slice.id in SCALAR:
             return "list[%s]" % node.slice.id
+        if base == "list" and isinstance(node.slice, ast.Name) and node.slice.id in KNOWN_CLASSES:
+            return "list[cls:%s]" % node.slice.id
         if base == "dict" and isinstance(node.slice, ast.Tuple) and len(node.slice.elts) == 2:
             k, v = node.slice.elts
             if isinstance(k, ast.Name) and isinstance(v, ast.Name) and k.id in SCALAR and v.id in SCALAR:
@@ -139,7 +166,7 @@ def mojo_type(t):
     if t.startswith("cls:"):
         return t[4:]
     if t.startswith("list["):
-        return "List[%s]" % SCALAR[t[5:-1]]
+        return "List[%s]" % mojo_type(t[5:-1])
     if t.startswith("dict["):
         k, v = t[5:-1].split(",")
         return "Dict[%s, %s]" % (SCALAR[k], SCALAR[v])
@@ -168,6 +195,7 @@ class Conv:
     def __init__(self, funcs):
         self.funcs = funcs  # name -> (param types, return type)
         self.fmut = {}  # function -> indexes of object parameters it changes (`mut`)
+        self.listed = set()  # classes used as list elements
         self.lines = []
         self.pending_dict = None
         self.ret = None
@@ -256,10 +284,17 @@ class Conv:
             c, _ = self.expr(n.test, env)
             return "(%s if %s else %s)" % (a, c, b), ta
         if isinstance(n, ast.Subscript):
-            v, tv = self.expr(n.value, env)
-            if isinstance(n.slice, ast.Slice):
-                raise Unsupported("slice")
-            i, _ = self.expr(n.slice, env)
+            copying, self.copying = getattr(self, "copying", False), False
+            try:
+                v, tv = self.expr(n.value, env)
+                if isinstance(n.slice, ast.Slice):
+                    raise Unsupported("slice")
+                i, _ = self.expr(n.slice, env)
+            finally:
+                self.copying = copying
+            if copying and tv.startswith("list[") and elem_type(tv) not in SCALAR:
+                # an element that is an object: Python shares it, Mojo would copy it
+                raise Unsupported("aliasing %s (an object in a list)" % ast.unparse(n))
             if tv == "str":
                 self.need.update(("_ustart", "_uat"))
                 return "_uat(%s, %s)" % (v, i), "str"
@@ -420,7 +455,7 @@ class Conv:
 
     def copy_expr(self, node, env, want=None):
         """Top-level expression whose collection value is stored: a bare name is copied (Mojo collections are not implicitly copyable)."""
-        self.copying = isinstance(node, (ast.Name, ast.Attribute))
+        self.copying = isinstance(node, (ast.Name, ast.Attribute, ast.Subscript))
         try:
             return self.expr(node, env, want)
         finally:
@@ -520,6 +555,10 @@ class Conv:
                 obj, t = self.expr(c.func.value, env)
                 if not t.startswith("list["):
                     raise Unsupported("append on %s" % t)
+                if t.startswith("list[cls:") and not (isinstance(c.args[0], ast.Call) and isinstance(c.args[0].func, ast.Name)
+                                                      and c.args[0].func.id == t[9:-1]):
+                    # Python would share the object with the list; only a new instance keeps the meaning
+                    raise Unsupported("append of an existing object to %s (append a new %s(...))" % (t, t[9:-1]))
                 v, _ = self.expr(c.args[0], env)
                 self.emit(ind, "%s.append(%s)" % (obj, v))
                 return
@@ -652,7 +691,12 @@ class Conv:
             e = s.exc
             if isinstance(e, ast.Call) and isinstance(e.func, ast.Name) and e.func.id in RAISABLE                     and len(e.args) == 1 and not e.keywords:
                 m, t = self.expr(e.args[0], env)
-                self.emit(ind, "raise Error(%s)" % self.to_str(m, t))
+                m = self.to_str(m, t)
+                if e.func.id == "KeyError":
+                    # str(KeyError(m)) is repr(m) in Python: 'quoted', with escapes
+                    self.need.add("_repr_s")
+                    m = "_repr_s(%s)" % m
+                self.emit(ind, "raise Error(%s)" % m)
                 return
             raise Unsupported("raise form %s" % ast.unparse(s))
         if isinstance(s, ast.Try) and not s.orelse and not s.finalbody and len(s.handlers) == 1:
@@ -676,20 +720,25 @@ def is_self_attr(n):
 
 
 def chain_class(conv, node, root_cls):
-    """Class of `name.f1.f2` where `name` has class root_cls and each step is an object field (None otherwise)."""
-    attrs = []
-    while isinstance(node, ast.Attribute):
-        attrs.insert(0, node.attr)
+    """Class of `name.f1[i].f2` where `name` has class root_cls and each step is an object field or an item of a
+    list-of-objects field (None otherwise)."""
+    steps = []
+    while isinstance(node, (ast.Attribute, ast.Subscript)):
+        steps.insert(0, node.attr if isinstance(node, ast.Attribute) else None)
         node = node.value
     if not isinstance(node, ast.Name):
         return None
-    c = root_cls
-    for a in attrs:
-        t = conv.classes[c]["fields"].get(a)
-        if not (t or "").startswith("cls:"):
-            return None
-        c = t[4:]
-    return c
+    t = "cls:" + root_cls
+    for a in steps:
+        if a is None:
+            if not t.startswith("list[cls:"):
+                return None
+            t = t[5:-1]
+        else:
+            if not t.startswith("cls:"):
+                return None
+            t = conv.classes[t[4:]]["fields"].get(a) or ""
+    return t[4:] if t.startswith("cls:") else None
 
 
 def collect_classes(tree, conv):
@@ -781,7 +830,7 @@ def collect_classes(tree, conv):
 
 def emit_struct(conv, name):
     info = conv.classes[name]
-    conv.emit(0, "struct %s:" % name)
+    conv.emit(0, "struct %s%s:" % (name, "(Copyable, Movable)" if name in conv.listed else ""))
     for f, t in info["fields"].items():
         conv.emit(1, "var %s: %s" % (f, mojo_type(t)))
     conv.emit(0, "")
@@ -815,6 +864,8 @@ def collect_funcs(tree):
             pts = [ann_type(a.annotation) if a.annotation else None for a in s.args.args]
             if None in pts:
                 raise Unsupported("unannotated parameter in %s" % s.name)
+            if any(t.startswith("list[cls:") for t in pts + [ann_type(s.returns) if s.returns else ""]):
+                raise Unsupported("list of objects as parameter/return of %s" % s.name)
             funcs[s.name] = (pts, ann_type(s.returns) if s.returns else None)
     return funcs
 
@@ -888,6 +939,10 @@ def convert(src):
     KNOWN_CLASSES.update(s.name for s in tree.body if isinstance(s, ast.ClassDef))
     funcs = collect_funcs(tree)
     conv = Conv(funcs)
+    # classes used as list elements must be Copyable & Movable in Mojo (List's element requirement); copies are never
+    # made implicitly by the generated code because aliasing an element (`q = ps[i]`) is refused
+    conv.listed = {n.slice.id for n in ast.walk(tree) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name)
+                   and n.value.id == "list" and isinstance(n.slice, ast.Name) and n.slice.id in KNOWN_CLASSES}
     collect_classes(tree, conv)
     object_param_mutations(tree, conv)
     conv.emit(0, "# Generated by RMojo tools/py2mojo/py2mojo.py")

@@ -68,6 +68,12 @@ class Refuses(unittest.TestCase):
         self.assertIn("var p: P", out)
         self.assertIn("def bump(mut self) raises:", out)
         self.bad("class R:\n    def __init__(self):\n        self.r = R()\n")
+        # lists of objects: only new instances go in, no element leaves, no list of objects crosses a function
+        out = py2mojo.convert(cls + "ps: list[P] = []\nps.append(P(1))\nps[0].x += 1\nprint(ps[0].x)\n")
+        self.assertIn("struct P(Copyable, Movable):", out)
+        self.bad(cls + "ps: list[P] = []\np = P(1)\nps.append(p)\n")
+        self.bad(cls + "ps: list[P] = []\nps.append(P(1))\nq = ps[0]\n")
+        self.bad(cls + "def f(ps: list[P]) -> int:\n    return len(ps)\n")
         self.bad(cls + "class Q:\n    def __init__(self):\n        self.p = P(1)\nq = Q()\nr = q.p\n")
         self.bad(cls + "p = P(1)\nprint(p)\n")                          # printing an object
         self.bad("class Q(P):\n    pass\n")                             # inheritance
