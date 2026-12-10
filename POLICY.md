@@ -298,3 +298,15 @@
 - `fastapi2mojo.py`: body models may have `list[bool]` fields (items follow the same lax rules), and handlers may return a `list[bool]` (`_jlb`).
 - **Measured**: **all 20 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_flags` (12 requests). The API samples are compared with the real FastAPI 0.166.0 output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.
 - Not done: inheritance and special methods.
+
+## 2026-12-11 追記(20): 特殊メソッド `__str__` / The special method `__str__`
+**日本語**:
+- py2mojo: クラスの `__str__(self) -> str` に対応。`print(obj)`・`str(obj)`・f-string の `{obj}` は、Python と同じくそのクラスの `__str__` を呼ぶ(`obj.__str__()` に変換)。欄の連鎖(`str(self.price)`)やリストの要素(`print(x)`・`str(items[1].price)`)でも使える。`__str__` を持たないクラスの print は従来どおり拒否、`__eq__` など他の特殊メソッドも拒否。
+- **見本で見つけた既存の不具合を修正**: リストに入るクラス(`Copyable`)の欄に別のクラスがあると、Mojo が「欄がコピーできない」でコンパイルを止めた。`Copyable, Movable` を付ける対象を、欄をたどって閉じるようにした。
+- **実測**: 新しい見本 `strs`(Money/Item の `__str__`、負の金額、入れ子の `str`、f-string、リストの要素)を含む**全21見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(RMojo 本体は変更なし)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。
+- 未対応: 継承、`__eq__`・`__len__` などの他の特殊メソッド。
+**English**:
+- py2mojo: classes may define `__str__(self) -> str`. `print(obj)`, `str(obj)` and `{obj}` in an f-string call the class's own `__str__`, as Python does (converted to `obj.__str__()`). It also works through field chains (`str(self.price)`) and list elements (`print(x)`, `str(items[1].price)`). Printing a class without `__str__` is still refused, and so are other special methods such as `__eq__`.
+- **An existing bug found through the sample, now fixed**: when a class stored in a list (`Copyable`) had a field of another class, Mojo stopped with "field cannot be copied". The set of classes that get `Copyable, Movable` is now closed over their fields.
+- **Measured**: **all 21 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `strs` (`__str__` on Money/Item, negative amounts, nested `str`, f-strings, list elements). RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped.
+- Not done: inheritance, other special methods such as `__eq__` and `__len__`.
