@@ -487,3 +487,15 @@ Situação: uma linguagem que busca compatibilidade com Mojo: sintaxe Python por
 - **Measured**: the new sample `api_weights` (7 requests: the sum of `[1.5, 2, 0.1, 0.2]` is `3.8000000000000003`, `1e20`, `-0.0`, `2.5E-5`, the lax forms, 422s) **matches the real FastAPI 0.166.0 on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. All 16 samples MATCH on both. `test_py2mojo.py`: all 9 under WSL 3.12, 8 under Windows 3.14. RMojo itself is unchanged.
 - Looked at and deferred: pydantic accepts quoted `"inf"`/`"nan"`, but FastAPI fails when such a value is returned (standard JSON has no infinity). The meaning would only hold when the value is accepted and never returned, which is narrow, so it stays 422 for now.
 - Not done: `list[bool]`, defaults for list fields and changing them, `"inf"`/`"nan"`, instances held in fields or lists.
+
+## 2026-12-11 追記(15): インスタンスを欄に持つクラス(合成) / Classes holding instances in fields (composition)
+**日本語**:
+- py2mojo: クラスの欄に別のクラスのインスタンスを持てる(`self.engine = Engine(power)`)。条件は **`__init__` でその場で新しく作ること**(その欄だけが参照するので、Mojo の struct の値の欄と Python の参照で意味が同じ)。欄は `var engine: Engine` になり、`self.engine.start()`・`car.engine.power += 10`・`c.tank.fill(..)` のような連鎖が使える。`self.engine` の `mut` メソッドを呼ぶ・`self.tank.level` に代入する・`self.tank.log.append` するメソッドは `mut self` に、そうした変更をする関数の引数は `mut` になる(欄をたどって判定)。
+- **拒否**: 欄に引数や既存の変数を入れる(`self.p = p`: 呼び出し元と共有になる)、自分と同じクラスの欄(無限の大きさ)、欄の取り出し(`e = car.engine`: Python は共有、Mojo はコピー)。
+- **実測**: 新しい見本 `composed`(Car が Engine と Tank を持つ。欄の連鎖、`mut` の伝播、関数の `mut` 引数経由の変更、例外)が**実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で Python と一致**(RMojo 本体は変更なし)。全17見本が両方で MATCH。`test_py2mojo.py` は WSL 3.12 で全9件・Windows 3.14 で8件成功(生成形と拒否の試験を追加)。
+- 未対応: インスタンスのリスト・辞書、欄に既存のインスタンスを入れること、継承・特殊メソッド。
+**English**:
+- py2mojo: a class field may hold an instance of another class (`self.engine = Engine(power)`), provided it is **created right there in `__init__`**: only that field refers to it, so a Mojo struct value field means the same as the Python reference. The field becomes `var engine: Engine`, and chains such as `self.engine.start()`, `car.engine.power += 10` and `c.tank.fill(..)` work. A method that calls a `mut` method of `self.engine`, assigns `self.tank.level` or does `self.tank.log.append` takes `mut self`, and a function argument changed that way becomes `mut` (resolved through the fields).
+- **Refused**: putting a parameter or an existing variable into a field (`self.p = p`: it would be shared with the caller), a field of the class's own type (infinite size), and taking a field out (`e = car.engine`: Python shares it, Mojo would copy it).
+- **Measured**: the new sample `composed` (a Car holding an Engine and a Tank: field chains, `mut` propagation, changes through a function's `mut` parameter, exceptions) **matches Python on both real Mojo (WSL, Mojo 1.2.0) and RMojo** (RMojo itself unchanged). All 17 samples MATCH on both. `test_py2mojo.py`: all 9 under WSL 3.12 and 8 under Windows 3.14 (tests for the generated shape and the refusals added).
+- Not done: lists/dicts of instances, putting an existing instance into a field, inheritance and special methods.
