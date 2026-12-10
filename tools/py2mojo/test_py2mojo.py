@@ -1,0 +1,51 @@
+"""Tests for py2mojo / fastapi2mojo that need no Mojo: the committed samples/*.mojo must equal a fresh conversion
+(the real-Mojo comparison is verify.sh), and unsupported Python must be refused, never mis-converted.
+usage: python tools/py2mojo/test_py2mojo.py"""
+import sys
+import unittest
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here))
+import fastapi2mojo  # noqa: E402
+import py2mojo  # noqa: E402
+from py2mojo import Unsupported  # noqa: E402
+
+
+class Golden(unittest.TestCase):
+    def test_samples_match_committed_mojo(self):
+        for src in sorted((here / "samples").glob("*.py")):
+            conv = fastapi2mojo if src.name.startswith("api_") else py2mojo
+            out = conv.convert(src.read_text(encoding="utf-8"))
+            golden = src.with_suffix(".mojo").read_text(encoding="utf-8")
+            self.assertEqual(out, golden, src.name)
+
+
+class Refuses(unittest.TestCase):
+    def bad(self, code):
+        with self.assertRaises(Unsupported):
+            py2mojo.convert(code)
+
+    def test_aliasing_is_refused(self):
+        self.bad("def f(xs: list[int]) -> int:\n    ys = xs\n    ys.append(1)\n    return len(ys)\nprint(f([1]))\n")
+
+    def test_float_print_of_list_class(self):
+        self.bad("print(1.5)\n")
+        self.bad("print([1, 2])\n")
+        self.bad("class A:\n    pass\n")
+
+    def test_unannotated_param(self):
+        self.bad("def f(x):\n    return x\n")
+
+    def test_route_with_body_model_is_refused(self):
+        with self.assertRaises(Unsupported):
+            fastapi2mojo.convert("from fastapi import FastAPI\napp = FastAPI()\n@app.post('/x')\ndef x(item: dict):\n    return 1\nREQUESTS = []\n")
+
+    def test_route_shape(self):
+        out = fastapi2mojo.convert("from rfastapi import FastAPI\napp = FastAPI()\n@app.get('/a/{k}')\ndef a(k: int):\n    return {'k': k}\nREQUESTS = [('GET', '/a/1')]\n")
+        self.assertIn('def h_a(k: Int) raises -> String:', out)
+        self.assertIn('return String("405 {\\"detail\\":\\"Method Not Allowed\\"}")', out)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""単純な Python を Mojo (.mojo) へ変換する小さな変換器 (tools/cobol2mojo と同じ流儀)。
+
+Converts a small, honest subset of Python into Mojo:
+  - functions with annotated parameters/return (int, str, bool, list[int], list[str], dict[str, int], dict[str, str])
+  - if / elif / else, for (range(...), list, dict keys, dict.items()), while, break, continue
+  - list literals / append / len / index / index assignment, dict literals / get-set / `in`
+  - print(...) of scalars, f-strings (plain `{expr}` only), str(), int(), + - * // % and comparisons
+  - top-level statements become `def main()`
+Anything else (classes, floats, imports, comprehensions, try, lambda, printing a list ...)
+raises `Unsupported` and the file is reported as TODO instead of being mis-converted.
+
+使い方 / usage:
+    python py2mojo.py <in.py> [out.mojo]
+"""
+import ast
+import sys
+from pathlib import Path
+
+
+class Unsupported(Exception):
+    pass
+
+
+SCALAR = {"int": "Int", "str": "String", "bool": "Bool"}
+
+
+def ann_type(node):
+    """Python annotation -> (python type key, Mojo type)."""
+    if node is None:
+        return None
+    if isinstance(node, ast.Name) and node.id in SCALAR:
+        return node.id
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+        base = node.value.id
+        if base == "list" and isinstance(node.slice, ast.Name) and node.slice.id in SCALAR:
+            return "list[%s]" % node.slice.id
+        if base == "dict" and isinstance(node.slice, ast.Tuple) and len(node.slice.elts) == 2:
+            k, v = node.slice.elts
+            if isinstance(k, ast.Name) and isinstance(v, ast.Name) and k.id in SCALAR and v.id in SCALAR:
+                return "dict[%s,%s]" % (k.id, v.id)
+    raise Unsupported("annotation %s" % ast.unparse(node))
+
+
+def mojo_type(t):
+    if t in SCALAR:
+        return SCALAR[t]
+    if t.startswith("list["):
+        return "List[%s]" % SCALAR[t[5:-1]]
+    if t.startswith("dict["):
+        k, v = t[5:-1].split(",")
+        return "Dict[%s, %s]" % (SCALAR[k], SCALAR[v])
+    raise Unsupported("type %s" % t)
+
+
+def elem_type(t):
+    if t.startswith("list["):
+        return t[5:-1]
+    if t.startswith("dict["):
+        return t[5:-1].split(",")[1]
+    if t == "str":
+        return "str"
+    raise Unsupported("subscript of %s" % t)
+
+
+BINOPS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.FloorDiv: "//", ast.Mod: "%"}
+CMPOPS = {ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.In: "in", ast.NotIn: "not in"}
+
+
+def q(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+class Conv:
+    def __init__(self, funcs):
+        self.funcs = funcs  # name -> (param types, return type)
+        self.lines = []
+        self.pending_dict = None
+        self.ret = None
+
+    # ---- expressions: return (mojo text, python type) ----
+    def expr(self, n, env, want=None):
+        if isinstance(n, ast.Constant):
+            if isinstance(n.value, bool):
+                return ("True" if n.value else "False"), "bool"
+            if isinstance(n.value, int):
+                return str(n.value), "int"
+            if isinstance(n.value, str):
+                return "String(%s)" % q(n.value), "str"
+            raise Unsupported("constant %r" % (n.value,))
+        if isinstance(n, ast.Name):
+            if n.id not in env:
+                raise Unsupported("unknown name %s" % n.id)
+            t = env[n.id]
+            if t not in SCALAR and getattr(self, "copying", False):
+                # Python would alias the same list/dict; Mojo would copy. Refuse instead of changing meaning.
+                raise Unsupported("aliasing %s (write list(%s) / dict(%s) to copy)" % (n.id, n.id, n.id))
+            return n.id, t
+        if isinstance(n, ast.BinOp) and type(n.op) in BINOPS:
+            a, ta = self.expr(n.left, env)
+            b, tb = self.expr(n.right, env)
+            if ta != tb or (ta == "str" and not isinstance(n.op, ast.Add)) or ta not in ("int", "str"):
+                raise Unsupported("binop %s" % ast.unparse(n))
+            return "(%s %s %s)" % (a, BINOPS[type(n.op)], b), ta
+        if isinstance(n, ast.UnaryOp):
+            a, ta = self.expr(n.operand, env)
+            if isinstance(n.op, ast.USub) and ta == "int":
+                return "(-%s)" % a, "int"
+            if isinstance(n.op, ast.Not):
+                return "(not %s)" % a, "bool"
+            raise Unsupported("unary %s" % ast.unparse(n))
+        if isinstance(n, ast.BoolOp):
+            op = " and " if isinstance(n.op, ast.And) else " or "
+            return "(" + op.join(self.expr(v, env)[0] for v in n.values) + ")", "bool"
+        if isinstance(n, ast.Compare):
+            parts = []
+            left, _ = self.expr(n.left, env)
+            for op, c in zip(n.ops, n.comparators):
+                if type(op) not in CMPOPS:
+                    raise Unsupported("compare %s" % ast.unparse(n))
+                r, tr = self.expr(c, env)
+                if isinstance(op, (ast.In, ast.NotIn)) and not tr.startswith("dict[") and not tr.startswith("list["):
+                    raise Unsupported("in %s" % tr)
+                parts.append("%s %s %s" % (left, CMPOPS[type(op)], r))
+                left = r
+            return "(" + " and ".join(parts) + ")", "bool"
+        if isinstance(n, ast.IfExp):
+            a, ta = self.expr(n.body, env)
+            b, _ = self.expr(n.orelse, env)
+            c, _ = self.expr(n.test, env)
+            return "(%s if %s else %s)" % (a, c, b), ta
+        if isinstance(n, ast.Subscript):
+            v, tv = self.expr(n.value, env)
+            if isinstance(n.slice, ast.Slice):
+                raise Unsupported("slice")
+            i, _ = self.expr(n.slice, env)
+            if tv == "str":
+                return "String(%s[byte=%s])" % (v, i), "str"
+            return "%s[%s]" % (v, i), elem_type(tv)
+        if isinstance(n, ast.List):
+            if not n.elts:
+                if want is None:
+                    raise Unsupported("empty list needs an annotation")
+                return "%s()" % mojo_type(want), want
+            items = [self.expr(e, env) for e in n.elts]
+            t = items[0][1]
+            if t not in SCALAR or any(x[1] != t for x in items):
+                raise Unsupported("list literal")
+            return "List[%s]([%s])" % (SCALAR[t], ", ".join(x[0] for x in items)), "list[%s]" % t
+        if isinstance(n, ast.Dict):
+            if not n.keys:
+                if want is None:
+                    raise Unsupported("empty dict needs an annotation")
+                return "%s()" % mojo_type(want), want
+            ks = [self.expr(k, env) for k in n.keys]
+            vs = [self.expr(v, env) for v in n.values]
+            t = "dict[%s,%s]" % (ks[0][1], vs[0][1])
+            # Mojo Dict has no literal: only allowed as an assignment value (built statement by statement)
+            return self._dict_lit(ks, vs, t), t
+        if isinstance(n, ast.JoinedStr):
+            parts = []
+            for v in n.values:
+                if isinstance(v, ast.Constant):
+                    parts.append("String(%s)" % q(v.value))
+                elif isinstance(v, ast.FormattedValue) and v.format_spec is None and v.conversion == -1:
+                    parts.append(self.to_str(*self.expr(v.value, env)))
+                else:
+                    raise Unsupported("f-string format")
+            return "(" + " + ".join(parts) + ")" if parts else 'String("")', "str"
+        if isinstance(n, ast.Call):
+            return self.call(n, env)
+        raise Unsupported("expression %s" % ast.unparse(n))
+
+    def _dict_lit(self, ks, vs, t):
+        self.pending_dict = (ks, vs, t)
+        return "__DICT_LITERAL__"
+
+    def to_str(self, text, t):
+        if t == "str":
+            return text
+        if t in ("int", "bool"):
+            return "String(%s)" % text
+        raise Unsupported("str() of %s" % t)
+
+    def call(self, n, env):
+        if n.keywords:
+            raise Unsupported("keyword arguments")
+        f = n.func
+        if isinstance(f, ast.Name):
+            if f.id == "len":
+                a, t = self.expr(n.args[0], env)
+                return ("%s.byte_length()" % a if t == "str" else "len(%s)" % a), "int"
+            if f.id in ("list", "dict") and len(n.args) == 1:
+                a, t = self.expr(n.args[0], env)
+                if not t.startswith(f.id + "["):
+                    raise Unsupported("%s() of %s" % (f.id, t))
+                return "%s.copy()" % a, t
+            if f.id == "str":
+                return self.to_str(*self.expr(n.args[0], env)), "str"
+            if f.id == "int":
+                a, t = self.expr(n.args[0], env)
+                return ("atol(%s)" % a if t == "str" else "Int(%s)" % a), "int"
+            if f.id in ("abs", "min", "max"):
+                args = [self.expr(a, env) for a in n.args]
+                if any(t != "int" for _, t in args):
+                    raise Unsupported(f.id)
+                return "%s(%s)" % (f.id, ", ".join(a for a, _ in args)), "int"
+            if f.id in self.funcs:
+                pts, rt = self.funcs[f.id]
+                args = [self.expr(a, env, pt)[0] for a, pt in zip(n.args, pts)]
+                return "%s(%s)" % (f.id, ", ".join(args)), rt
+            raise Unsupported("call %s" % f.id)
+        if isinstance(f, ast.Attribute):
+            obj, t = self.expr(f.value, env)
+            if f.attr == "get" and t.startswith("dict[") and len(n.args) == 2:
+                k, _ = self.expr(n.args[0], env)
+                d, _ = self.expr(n.args[1], env)
+                return "%s.get(%s, %s)" % (obj, k, d), elem_type(t)
+            if f.attr in ("upper", "lower") and t == "str" and not n.args:
+                return "%s.%s()" % (obj, f.attr), "str"
+        raise Unsupported("call %s" % ast.unparse(n))
+
+    # ---- statements ----
+    def emit(self, ind, s):
+        self.lines.append("    " * ind + s)
+
+    def copy_expr(self, node, env, want=None):
+        """Top-level expression whose collection value is stored: a bare name is copied (Mojo collections are not implicitly copyable)."""
+        self.copying = isinstance(node, ast.Name)
+        try:
+            return self.expr(node, env, want)
+        finally:
+            self.copying = False
+
+    def assign_value(self, ind, target, value_node, env, want=None, declare=False):
+        self.pending_dict = None
+        v, t = self.copy_expr(value_node, env, want)
+        if self.pending_dict is not None:
+            ks, vs, t = self.pending_dict
+            self.emit(ind, "%s%s = %s()" % ("var " if declare else "", target, mojo_type(t)))
+            for (k, _), (val, _) in zip(ks, vs):
+                self.emit(ind, "%s[%s] = %s" % (target, k, val))
+            return t
+        self.emit(ind, "%s%s = %s" % ("var " if declare else "", target, v))
+        return t
+
+    def body(self, stmts, env, ind):
+        if not stmts:
+            self.emit(ind, "pass")
+        for s in stmts:
+            self.stmt(s, env, ind)
+
+    def stmt(self, s, env, ind):
+        if isinstance(s, ast.Expr):
+            if isinstance(s.value, ast.Constant) and isinstance(s.value.value, str):
+                return  # docstring
+            c = s.value
+            if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "print":
+                if c.keywords:
+                    raise Unsupported("print keywords")
+                args = []
+                for a in c.args:
+                    t, ty = self.expr(a, env)
+                    if ty not in SCALAR:
+                        raise Unsupported("print of %s" % ty)
+                    args.append(t)
+                self.emit(ind, "print(%s)" % ", ".join(args))
+                return
+            if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "append":
+                obj, t = self.expr(c.func.value, env)
+                if not t.startswith("list["):
+                    raise Unsupported("append on %s" % t)
+                v, _ = self.expr(c.args[0], env)
+                self.emit(ind, "%s.append(%s)" % (obj, v))
+                return
+            v, _ = self.expr(c, env)
+            self.emit(ind, "_ = %s" % v)
+            return
+        if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name):
+            t = ann_type(s.annotation)
+            name = s.target.id
+            declare = name not in env
+            env[name] = t
+            self.assign_value(ind, name, s.value, env, t, declare)
+            return
+        if isinstance(s, ast.Assign) and len(s.targets) == 1:
+            tg = s.targets[0]
+            if isinstance(tg, ast.Name):
+                declare = tg.id not in env
+                t = self.assign_value(ind, tg.id, s.value, env, env.get(tg.id), declare)
+                if not declare and env[tg.id] != t:
+                    raise Unsupported("type change of %s" % tg.id)
+                env[tg.id] = t
+                return
+            if isinstance(tg, ast.Subscript):
+                o, _ = self.expr(tg.value, env)
+                i, _ = self.expr(tg.slice, env)
+                v, _ = self.expr(s.value, env)
+                self.emit(ind, "%s[%s] = %s" % (o, i, v))
+                return
+        if isinstance(s, ast.AugAssign) and type(s.op) in BINOPS:
+            tgt, tt = self.expr(s.target, env)
+            v, tv = self.expr(s.value, env)
+            if tt != tv:
+                raise Unsupported("augassign types")
+            self.emit(ind, "%s %s= %s" % (tgt, BINOPS[type(s.op)], v))
+            return
+        if isinstance(s, ast.If):
+            c, _ = self.expr(s.test, env)
+            self.emit(ind, "if %s:" % c)
+            self.body(s.body, env, ind + 1)
+            while len(s.orelse) == 1 and isinstance(s.orelse[0], ast.If):
+                s = s.orelse[0]
+                c, _ = self.expr(s.test, env)
+                self.emit(ind, "elif %s:" % c)
+                self.body(s.body, env, ind + 1)
+            if s.orelse:
+                self.emit(ind, "else:")
+                self.body(s.orelse, env, ind + 1)
+            return
+        if isinstance(s, ast.While) and not s.orelse:
+            c, _ = self.expr(s.test, env)
+            self.emit(ind, "while %s:" % c)
+            self.body(s.body, env, ind + 1)
+            return
+        if isinstance(s, ast.For) and not s.orelse:
+            it = s.iter
+            if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "range" and isinstance(s.target, ast.Name):
+                args = [self.expr(a, env)[0] for a in it.args]
+                env[s.target.id] = "int"
+                self.emit(ind, "for %s in range(%s):" % (s.target.id, ", ".join(args)))
+                self.body(s.body, env, ind + 1)
+                return
+            if isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) and it.func.attr == "items" \
+                    and isinstance(s.target, ast.Tuple) and len(s.target.elts) == 2:
+                d, t = self.expr(it.func.value, env)
+                k, v = t[5:-1].split(",")
+                kn, vn = s.target.elts[0].id, s.target.elts[1].id
+                env[kn], env[vn] = k, v
+                self.emit(ind, "for _e in %s.items():" % d)
+                self.emit(ind + 1, "var %s = _e.key" % kn)
+                self.emit(ind + 1, "var %s = _e.value" % vn)
+                self.body(s.body, env, ind + 1)
+                return
+            if isinstance(s.target, ast.Name):
+                o, t = self.expr(it, env)
+                if t.startswith("list["):
+                    env[s.target.id] = t[5:-1]
+                    self.emit(ind, "for %s in %s:" % (s.target.id, o))
+                elif t.startswith("dict["):
+                    env[s.target.id] = t[5:-1].split(",")[0]
+                    self.emit(ind, "for %s in %s.keys():" % (s.target.id, o))
+                else:
+                    raise Unsupported("for over %s" % t)
+                self.body(s.body, env, ind + 1)
+                return
+        if isinstance(s, ast.Return):
+            if s.value is None:
+                self.emit(ind, "return")
+            else:
+                v = s.value
+                if isinstance(v, ast.Name) and env.get(v.id) not in SCALAR and v.id in env:
+                    if v.id in self.params:
+                        raise Unsupported("returning parameter %s (aliasing)" % v.id)
+                    self.emit(ind, "return %s^" % v.id)
+                else:
+                    self.emit(ind, "return %s" % self.copy_expr(v, env, self.ret)[0])
+            return
+        if isinstance(s, ast.Break):
+            self.emit(ind, "break")
+            return
+        if isinstance(s, ast.Continue):
+            self.emit(ind, "continue")
+            return
+        if isinstance(s, ast.Pass):
+            self.emit(ind, "pass")
+            return
+        raise Unsupported("statement %s" % ast.unparse(s).splitlines()[0])
+
+
+def collect_funcs(tree):
+    funcs = {}
+    for s in tree.body:
+        if isinstance(s, ast.FunctionDef):
+            if s.decorator_list or s.args.vararg or s.args.kwarg or s.args.kwonlyargs or s.args.defaults:
+                raise Unsupported("function shape of %s" % s.name)
+            pts = [ann_type(a.annotation) if a.annotation else None for a in s.args.args]
+            if None in pts:
+                raise Unsupported("unannotated parameter in %s" % s.name)
+            funcs[s.name] = (pts, ann_type(s.returns) if s.returns else None)
+    return funcs
+
+
+def emit_function(conv, s):
+    pts, rt = conv.funcs[s.name]
+    env = {a.arg: t for a, t in zip(s.args.args, pts)}
+    params = ", ".join("%s: %s" % (a.arg, mojo_type(t)) for a, t in zip(s.args.args, pts))
+    # Mojo parameters are immutable: copy any parameter the body reassigns
+    assigned = {n.id for n in ast.walk(s) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    assigned |= {n.target.id for n in ast.walk(s) if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)}
+    mutated = {n.func.value.id for n in ast.walk(s) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+               and n.func.attr == "append" and isinstance(n.func.value, ast.Name)}
+    mutated |= {n.value.id for n in ast.walk(s) if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Store) and isinstance(n.value, ast.Name)}
+    conv.emit(0, "def %s(%s) raises%s:" % (s.name, params, " -> %s" % mojo_type(rt) if rt else ""))
+    for a in s.args.args:
+        if a.arg in assigned or a.arg in mutated:
+            raise Unsupported("reassigned parameter %s (rename it in the Python source)" % a.arg)
+    conv.ret = rt
+    conv.params = {a.arg for a in s.args.args}
+    conv.body(s.body, env, 1)
+    conv.emit(0, "")
+    conv.emit(0, "")
+
+
+def convert(src):
+    tree = ast.parse(src)
+    funcs = collect_funcs(tree)
+    conv = Conv(funcs)
+    conv.emit(0, "# Generated by RMojo tools/py2mojo/py2mojo.py")
+    conv.emit(0, "")
+    main_stmts = []
+    for s in tree.body:
+        if isinstance(s, ast.FunctionDef):
+            emit_function(conv, s)
+        elif isinstance(s, ast.If) and ast.unparse(s.test) == "__name__ == '__main__'":
+            main_stmts.extend(s.body)
+        elif isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str):
+            continue
+        else:
+            main_stmts.append(s)
+    if "main" in funcs:
+        if main_stmts and not (len(main_stmts) == 1 and ast.unparse(main_stmts[0]) == "main()"):
+            raise Unsupported("both main() and top-level statements")
+    else:
+        conv.emit(0, "def main() raises:")
+        conv.ret = None
+        conv.params = set()
+        conv.body(main_stmts, {}, 1)
+    out = "\n".join(conv.lines).rstrip() + "\n"
+    if "__DICT_LITERAL__" in out:
+        raise Unsupported("dict literal outside a plain assignment")
+    return out
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    src = Path(argv[1]).read_text(encoding="utf-8")
+    try:
+        out = convert(src)
+    except Unsupported as e:
+        print("TODO %s: %s" % (argv[1], e), file=sys.stderr)
+        return 1
+    if len(argv) > 2:
+        Path(argv[2]).write_text(out, encoding="utf-8", newline="\n")
+    else:
+        sys.stdout.write(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
