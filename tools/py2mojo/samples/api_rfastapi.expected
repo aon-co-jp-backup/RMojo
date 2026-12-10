@@ -1,0 +1,9 @@
+GET /fizz/15 200 {"n":15,"say":"FizzBuzz"}
+GET /fizz/9 200 {"n":9,"say":"Fizz"}
+GET /fizz/0 400 {"detail":"n must be positive"}
+GET /fizz/-3 400 {"detail":"n must be positive"}
+GET /fizz 200 {"upto":5,"text":"1,2,Fizz,4,Buzz","words":["1","2","Fizz","4","Buzz"]}
+GET /fizz?upto=16&sep=; 200 {"upto":16,"text":"1;2;Fizz;4;Buzz;Fizz;7;8;Fizz;Buzz;11;Fizz;13;14;FizzBuzz;16","words":["1","2","Fizz","4","Buzz","Fizz","7","8","Fizz","Buzz","11","Fizz","13","14","FizzBuzz","16"]}
+PUT /echo/hi?times=4 200 {"word":"HI","squares":[0,1,4,9],"quoted":"say \"hi\""}
+GET /echo/hi 405 {"detail":"Method Not Allowed"}
+PUT /echo 404 {"detail":"Not Found"}

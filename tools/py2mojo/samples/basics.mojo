@@ -58,9 +58,8 @@ def main() raises:
             break
         print((String("fib(") + String(k) + String(") = ") + String(fib(k))))
     var c = count_words(List[String]([String("a"), String("b"), String("a"), String("c"), String("b"), String("a")]))
-    for _e in c.items():
-        var w = _e.key
-        var n = _e.value
+    for w in c.keys():
+        var n = c[w]
         print(w, n)
     print(String("has a:"), (String("a") in c), String("has z:"), (String("z") in c))
     print(String("get z"), c.get(String("z"), 0))

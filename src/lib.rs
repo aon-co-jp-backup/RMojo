@@ -467,6 +467,10 @@ fn cexpr(e: &Expr, sc: &mut Scope) -> R<E> {
                 "str" => "str",
                 "bool" => "bool",
                 "abs" => "abs",
+                "round" => "round",
+                // Mojo's string-to-number functions (used by tools/py2mojo output)
+                "atol" => "int",
+                "atof" => "float",
                 "simd" => "simd",
                 "range" => "range",
                 "Error" => "Error",
@@ -2442,6 +2446,12 @@ impl<'p> Vm<'p> {
                 Some(V::F(f)) => V::F(f.abs()),
                 _ => return Err("TypeError: abs() argument".into()),
             },
+            // Mojo round(): Float64 in, Float64 out, ties to even (as Python's round)
+            "round" => match a.first() {
+                Some(V::F(f)) => V::F(f.round_ties_even()),
+                Some(V::I(i)) => V::I(*i),
+                _ => return Err("TypeError: round() argument".into()),
+            },
             "len" => match a.first() {
                 Some(V::S(s)) => V::I(s.chars().count() as i64),
                 Some(V::L(l)) => V::I(l.borrow().len() as i64),
@@ -2798,6 +2808,7 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
     let nomethod = || Er::from(format!("AttributeError: no method '{name}'"));
     match o {
         V::L(l) => Ok(match (name, a.as_slice()) {
+            ("copy", []) => new_list(l.borrow().clone()),
             ("append", [x]) => {
                 l.borrow_mut().push(x.clone());
                 V::N
@@ -2897,6 +2908,7 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
                 r.unwrap_or(dflt)
             }
             ("keys", []) => new_list(d.borrow().iter().map(|(k, _)| k.clone()).collect()),
+            ("copy", []) => V::D(Rc::new(std::cell::RefCell::new(d.borrow().clone()))),
             ("values", []) => new_list(d.borrow().iter().map(|(_, v)| v.clone()).collect()),
             ("items", []) => new_list(d.borrow().iter().map(|(k, v)| new_list(vec![k.clone(), v.clone()])).collect()),
             ("pop", [k]) => {
@@ -2939,6 +2951,7 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
         }),
         V::S(s) => Ok(match (name, a.as_slice()) {
             ("upper", []) => V::S(Rc::new(s.to_uppercase())),
+            ("byte_length", []) => V::I(s.len() as i64),
             ("lower", []) => V::S(Rc::new(s.to_lowercase())),
             ("strip", []) => V::S(Rc::new(s.trim().to_string())),
             ("startswith", [V::S(p)]) => V::B(s.starts_with(p.as_str())),

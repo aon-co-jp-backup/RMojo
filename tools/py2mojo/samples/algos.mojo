@@ -74,9 +74,8 @@ def main() raises:
     grades[String("cat")] = 85
     var hi = String("")
     var hv = (-1)
-    for _e in grades.items():
-        var name = _e.key
-        var g = _e.value
+    for name in grades.keys():
+        var g = grades[name]
         if (((g > hv) and (g >= 80)) or (name == String("zzz"))):
             hv = g
             hi = name

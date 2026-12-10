@@ -7,6 +7,7 @@ Converts a small, honest subset of Python into Mojo:
   - list literals / append / len / index / index assignment, dict literals / get-set / `in`
   - print(...) of scalars, f-strings (plain `{expr}` only), str(), int(), + - * // % and comparisons
   - top-level statements become `def main()`
+  - list / dict comprehensions as the whole right-hand side of an assignment
   - float (Float64; print matches Python), raise X("msg"), try with one bare / `except Exception` handler, printing list[int]/list[str]
 Anything else (classes, imports, comprehensions, typed except, finally, lambda, ...)
 raises `Unsupported` and the file is reported as TODO instead of being mis-converted.
@@ -298,6 +299,8 @@ class Conv:
 
     def assign_value(self, ind, target, value_node, env, want=None, declare=False):
         self.pending_dict = None
+        if isinstance(value_node, (ast.ListComp, ast.DictComp)):
+            return self.comprehension(ind, target, value_node, env, declare)
         v, t = self.copy_expr(value_node, env, want)
         no_int_for_float(t, want, target)
         if self.pending_dict is not None:
@@ -307,6 +310,55 @@ class Conv:
                 self.emit(ind, "%s[%s] = %s" % (target, k, val))
             return t
         self.emit(ind, "%s%s = %s" % ("var " if declare else "", target, v))
+        return t
+
+    def comprehension(self, ind, target, node, env, declare):
+        """`xs = [e for x in it if c]` / `d = {k: v for ...}` -> an empty collection filled by loops.
+        Only as the whole right-hand side of an assignment; loop names must be new (Python does not leak them)."""
+        inner = dict(env)
+        loops = []
+        for g in node.generators:
+            if g.is_async or not isinstance(g.target, ast.Name) or g.target.id in env:
+                raise Unsupported("comprehension target %s" % ast.unparse(g.target))
+            it = g.iter
+            if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "range":
+                src = "range(%s)" % ", ".join(self.expr(a, inner)[0] for a in it.args)
+                vt = "int"
+            else:
+                src, ct = self.expr(it, inner)
+                if ct.startswith("list["):
+                    vt = ct[5:-1]
+                elif ct.startswith("dict["):
+                    src, vt = src + ".keys()", ct[5:-1].split(",")[0]
+                else:
+                    raise Unsupported("comprehension over %s" % ct)
+            inner[g.target.id] = vt
+            conds = [self.expr(c, inner)[0] for c in g.ifs]
+            loops.append((g.target.id, src, conds))
+        if isinstance(node, ast.ListComp):
+            e, et = self.expr(node.elt, inner)
+            if et not in SCALAR:
+                raise Unsupported("comprehension element %s" % et)
+            t = "list[%s]" % et
+            put = "%s.append(%s)" % (target, e)
+        else:
+            k, kt = self.expr(node.key, inner)
+            v, vt = self.expr(node.value, inner)
+            if kt not in SCALAR or vt not in SCALAR:
+                raise Unsupported("dict comprehension types")
+            t = "dict[%s,%s]" % (kt, vt)
+            put = "%s[%s] = %s" % (target, k, v)
+        if not declare and env.get(target) != t:
+            raise Unsupported("type change of %s" % target)
+        self.emit(ind, "%s%s = %s()" % ("var " if declare else "", target, mojo_type(t)))
+        d = ind
+        for name, src, conds in loops:
+            self.emit(d, "for %s in %s:" % (name, src))
+            d += 1
+            for c in conds:
+                self.emit(d, "if %s:" % c)
+                d += 1
+        self.emit(d, put)
         return t
 
     def body(self, stmts, env, ind):
@@ -414,9 +466,10 @@ class Conv:
                 k, v = t[5:-1].split(",")
                 kn, vn = s.target.elts[0].id, s.target.elts[1].id
                 env[kn], env[vn] = k, v
-                self.emit(ind, "for _e in %s.items():" % d)
-                self.emit(ind + 1, "var %s = _e.key" % kn)
-                self.emit(ind + 1, "var %s = _e.value" % vn)
+                if not isinstance(it.func.value, ast.Name):
+                    raise Unsupported("items() of an expression")
+                self.emit(ind, "for %s in %s.keys():" % (kn, d))
+                self.emit(ind + 1, "var %s = %s[%s]" % (vn, d, kn))
                 self.body(s.body, env, ind + 1)
                 return
             if isinstance(s.target, ast.Name):

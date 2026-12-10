@@ -22,10 +22,15 @@ fn map_type_words(line: &str) -> String {
         }
     };
     let mut in_str: Option<char> = None;
+    let mut escaped = false;
     for c in line.chars() {
         if let Some(q) = in_str {
             out.push(c);
-            if c == q {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true; // `"\""`: the quote after a backslash does not end the string
+            } else if c == q {
                 in_str = None;
             }
             continue;
@@ -106,6 +111,8 @@ fn rewrite_ctors(line: &str) -> String {
                     let inner: String = cs[j + 2..m].iter().collect();
                     let inner = rewrite_ctors(&inner);
                     match k {
+                        // `List[T]([a, b])` (list literal argument) is the same list as `List[T](a, b)`
+                        "List" if is_one_bracket(inner.trim()) => out.push_str(inner.trim()),
                         "List" => out.push_str(&format!("[{inner}]")),
                         "Dict" => out.push_str("{}"),
                         _ => out.push_str(&format!("simd({inner})")),
@@ -116,6 +123,65 @@ fn rewrite_ctors(line: &str) -> String {
             }
         }
         out.push(cs[i]);
+        i += 1;
+    }
+    out
+}
+
+/// True when `s` is exactly one balanced `[...]` (strings inside are not special-cased; generated code has none with brackets).
+fn is_one_bracket(s: &str) -> bool {
+    if !s.starts_with('[') || !s.ends_with(']') {
+        return false;
+    }
+    let mut d = 0;
+    for (i, c) in s.char_indices() {
+        if c == '[' {
+            d += 1;
+        } else if c == ']' {
+            d -= 1;
+            if d == 0 && i + 1 != s.len() {
+                return false;
+            }
+        }
+    }
+    d == 0
+}
+
+/// Mojo-only spellings outside string literals: `t[byte=a:b]` -> `t[a:b]`, the transfer sigil `x^` -> `x`.
+fn mojo_spellings(line: &str) -> String {
+    let cs: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut in_str: Option<char> = None;
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if let Some(q) = in_str {
+            out.push(c);
+            if c == '\\' && i + 1 < cs.len() {
+                out.push(cs[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == q {
+                in_str = None;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            in_str = Some(c);
+        } else if c == '[' && cs[i + 1..].starts_with(&['b', 'y', 't', 'e', '=']) {
+            out.push('[');
+            i += 6;
+            continue;
+        } else if c == '^' && i > 0 && (cs[i - 1].is_alphanumeric() || cs[i - 1] == '_' || cs[i - 1] == ')') {
+            let next = cs.get(i + 1).copied().unwrap_or(' ');
+            if next == ' ' || next == ')' || next == ',' || next == ']' {
+                i += 1;
+                continue;
+            }
+        }
+        out.push(c);
         i += 1;
     }
     out
@@ -225,7 +291,7 @@ pub fn to_python(src: &str) -> Result<String, String> {
         } else if let Some(rest) = t.strip_prefix("alias ") {
             line = rest.to_string();
         }
-        out.push(format!("{ind}{}", map_type_words(&strip_params(&rewrite_ctors(&line), false))));
+        out.push(format!("{ind}{}", map_type_words(&strip_params(&rewrite_ctors(&mojo_spellings(&line)), false))));
     }
     Ok(out.join("\n"))
 }
@@ -256,6 +322,14 @@ mod tests {
         assert_eq!(to_python("var a = List[Int](1, 2, 3)").unwrap(), "a = [1, 2, 3]");
         assert_eq!(to_python("var d = Dict[String, Int]()").unwrap(), "d = {}");
         assert_eq!(to_python("var v = SIMD[DType.float64, 2](1.0, 2.0)").unwrap(), "v = simd(1.0, 2.0)");
+    }
+    #[test]
+    fn py2mojo_spellings() {
+        assert_eq!(to_python("var a = List[Int]([1, 2])").unwrap(), "a = [1, 2]");
+        assert_eq!(to_python("var a = List[Int]([1, 2], [3])").unwrap(), "a = [[1, 2], [3]]");
+        assert_eq!(to_python("    return String(t[byte=a:b])").unwrap(), "    return str(t[a:b])");
+        assert_eq!(to_python("    return out^").unwrap(), "    return out");
+        assert_eq!(to_python("print(\"x^ [byte=1]\", a ^ b)").unwrap(), "print(\"x^ [byte=1]\", a ^ b)");
     }
     #[test]
     fn strings_untouched() {
