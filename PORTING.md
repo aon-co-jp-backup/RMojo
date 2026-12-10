@@ -611,3 +611,15 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 - **Refused**: an operand whose type differs from the annotation (`2.5` for an `int`-annotated `__mul__`, `3 * m` for a class without the reflected method, ...). Python annotations convert nothing, so a silent Mojo conversion would change the meaning.
 - **Measured**: the `operators` sample gained `fee * 3`, `4 * fee`, `2 * fee + fee * 2`, `fee *= 10` and the float `0.5 * pos`; **all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).
 - Not done: `__hash__` (objects as dict keys), other operators such as `__truediv__`, dynamic dispatch.
+
+## 2026-12-11 追記(27): 割り算・剰余・符号反転の特殊メソッド / Division, modulo and negation special methods
+**日本語**:
+- py2mojo: `__truediv__`(`/`)・`__floordiv__`(`//`)・`__mod__`(`%`)と反射の `__rtruediv__`・`__rfloordiv__`・`__rmod__`、`/=`・`//=`・`%=`、単項の `__neg__`(`-obj`、新しいインスタンスを返すこと)に対応。メソッド内の数値の 0 除算は従来どおり Python と同じ文言の例外になる(見本で `bill // 0` を確認)。
+- **拒否**: `not obj` など、オブジェクトの真偽値(`__bool__`/`__len__` が要る)と、`__neg__` の無いクラスの `-obj`。
+- **実測**: 見本 `operators` に `//`・`%`・`-`・`-(bill // 4) + bill`・`/=`・float の `/`・0 除算の例外を足し、**全25見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(RMojo 本体は変更なし)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(生成形と拒否の試験を追加)。
+- 未対応: `__bool__`・`__hash__`(オブジェクトを辞書のキーに)、動的な振り分け。
+**English**:
+- py2mojo: `__truediv__` (`/`), `__floordiv__` (`//`), `__mod__` (`%`) with the reflected `__rtruediv__`, `__rfloordiv__` and `__rmod__`, the forms `/=`, `//=` and `%=`, and unary `__neg__` (`-obj`, which must return a new instance) are supported. Division by zero inside such methods still raises with Python's text (checked with `bill // 0` in the sample).
+- **Refused**: the truth value of an object such as `not obj` (it would need `__bool__`/`__len__`), and `-obj` for a class without `__neg__`.
+- **Measured**: the `operators` sample gained `//`, `%`, `-`, `-(bill // 4) + bill`, `/=`, float `/` and the division-by-zero error; **all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**. RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).
+- Not done: `__bool__`, `__hash__` (objects as dict keys), dynamic dispatch.
