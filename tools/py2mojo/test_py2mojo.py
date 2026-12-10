@@ -51,7 +51,17 @@ class Refuses(unittest.TestCase):
         cls = "class P:\n    def __init__(self, x: int):\n        self.x = x\n"
         self.bad(cls + "p = P(1)\nq = p\nq.x = 2\nprint(p.x)\n")          # aliasing: Python shares, a struct copies
         self.bad(cls + "p = P(1)\nprint(p == P(1))\n")                  # identity vs value
-        self.bad(cls + "def f(p: P) -> int:\n    return p.x\n")          # instances as parameters
+        # instances as parameters / return values: allowed only where Python and Mojo agree
+        out = py2mojo.convert(cls + "def g(p: P):\n    p.x += 1\ndef h(p: P):\n    g(p)\ndef r(p: P) -> int:\n    return p.x\n"
+                              "def mk() -> P:\n    return P(3)\np = mk()\nh(p)\nprint(r(p), r(P(5)))\n")
+        self.assertIn("def g(mut p: P) raises:", out)
+        self.assertIn("def h(mut p: P) raises:", out)     # changes it through g
+        self.assertIn("def r(p: P) raises -> Int:", out)  # read-only borrow
+        self.bad(cls + "def f(p: P) -> P:\n    return p\n")                 # returning the caller's object
+        self.bad(cls + "def f(p: P):\n    p = P(2)\n")                      # rebinding a parameter
+        self.bad(cls + "def f(a: P, b: P):\n    a.x = b.x\np = P(1)\nf(p, p)\n")  # one object twice
+        self.bad(cls + "def f(p: P):\n    p.x = 2\nf(P(1))\n")               # a temporary into a mut parameter
+        self.bad(cls + "class Q:\n    def __init__(self, p: P):\n        self.y = 1\n")  # objects into methods
         self.bad(cls + "p = P(1)\nprint(p)\n")                          # printing an object
         self.bad("class Q(P):\n    pass\n")                             # inheritance
         self.bad(cls.replace("        self.x = x\n", "        self.x = x\n    def __str__(self) -> str:\n        return 'p'\n") + "print(1)\n")

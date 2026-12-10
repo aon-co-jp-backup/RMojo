@@ -9,8 +9,9 @@ Converts a small, honest subset of Python into Mojo:
   - top-level statements become `def main()`
   - list / dict comprehensions as the whole right-hand side of an assignment
   - float (Float64; print matches Python), raise X("msg"), try with one bare / `except Exception` handler, printing list[int]/list[str]
-  - plain classes -> structs (instances live in one local variable; aliasing, comparing, printing, storing or passing
-    an instance is refused because Python objects are references and Mojo structs are values)
+  - plain classes -> structs. Python objects are references and Mojo structs are values, so: an instance may be
+    passed to a function (a `mut` parameter when the callee changes it, otherwise a read-only borrow) and returned when
+    it is new or local; aliasing, comparing, printing and storing an instance in a list/dict are refused
 Anything else (inheritance, special methods, imports, typed except, finally, lambda, ...)
 raises `Unsupported` and the file is reported as TODO instead of being mis-converted.
 
@@ -110,12 +111,17 @@ def no_int_for_float(t, want, what):
         raise Unsupported("int given where float is annotated (%s); write a float literal such as 1.0" % what)
 
 
+KNOWN_CLASSES = set()  # plain classes of the file being converted (set by convert())
+
+
 def ann_type(node):
     """Python annotation -> (python type key, Mojo type)."""
     if node is None:
         return None
     if isinstance(node, ast.Name) and node.id in SCALAR:
         return node.id
+    if isinstance(node, ast.Name) and node.id in KNOWN_CLASSES:
+        return "cls:" + node.id
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
         base = node.value.id
         if base == "list" and isinstance(node.slice, ast.Name) and node.slice.id in SCALAR:
@@ -130,6 +136,8 @@ def ann_type(node):
 def mojo_type(t):
     if t in SCALAR:
         return SCALAR[t]
+    if t.startswith("cls:"):
+        return t[4:]
     if t.startswith("list["):
         return "List[%s]" % SCALAR[t[5:-1]]
     if t.startswith("dict["):
@@ -159,6 +167,7 @@ def q(s):
 class Conv:
     def __init__(self, funcs):
         self.funcs = funcs  # name -> (param types, return type)
+        self.fmut = {}  # function -> indexes of object parameters it changes (`mut`)
         self.lines = []
         self.pending_dict = None
         self.ret = None
@@ -366,9 +375,22 @@ class Conv:
             if f.id in self.funcs:
                 pts, rt = self.funcs[f.id]
                 args = []
-                for a, pt in zip(n.args, pts):
+                passed = []
+                for i, (a, pt) in enumerate(zip(n.args, pts)):
+                    if (pt or "").startswith("cls:"):
+                        # the callee sees the caller's object (Python reference): a `mut` parameter changes it in
+                        # place, a read-only one borrows it. One object may not be passed twice (Mojo exclusivity).
+                        is_mut = i in self.fmut.get(f.id, set())
+                        if isinstance(a, ast.Name) and a.id != "self":
+                            if a.id in passed:
+                                raise Unsupported("same object passed twice to %s" % f.id)
+                            passed.append(a.id)
+                        elif is_mut or not (isinstance(a, ast.Call) and isinstance(a.func, ast.Name) and a.func.id in self.classes):
+                            raise Unsupported("object argument of %s (a local variable, or a new instance for a read-only parameter)" % f.id)
                     txt, t = self.expr(a, env, pt)
                     no_int_for_float(t, pt, "argument of %s" % f.id)
+                    if (pt or "").startswith("cls:") and t != pt:
+                        raise Unsupported("argument of %s: %s expected" % (f.id, pt[4:]))
                     args.append(txt)
                 return "%s(%s)" % (f.id, ", ".join(args)), rt
             raise Unsupported("call %s" % f.id)
@@ -684,6 +706,8 @@ def collect_classes(tree, conv):
             pts = [ann_type(x.annotation) if x.annotation else None for x in m.args.args[1:]]
             if None in pts:
                 raise Unsupported("unannotated parameter in %s.%s" % (name, mn))
+            if any(t.startswith("cls:") for t in pts):
+                raise Unsupported("object parameter in method %s.%s" % (name, mn))
             sig[mn] = (pts, ann_type(m.returns) if m.returns else None)
         conv.classes[name] = {"fields": {}, "init": sig["__init__"][0], "methods": {}, "node": s, "defs": methods}
         conv.classes[name]["sig"] = sig
@@ -769,7 +793,9 @@ def collect_funcs(tree):
 def emit_function(conv, s):
     pts, rt = conv.funcs[s.name]
     env = {a.arg: t for a, t in zip(s.args.args, pts)}
-    params = ", ".join("%s: %s" % (a.arg, mojo_type(t)) for a, t in zip(s.args.args, pts))
+    muts = conv.fmut.get(s.name, set())
+    params = ", ".join("%s%s: %s" % ("mut " if i in muts else "", a.arg, mojo_type(t))
+                       for i, (a, t) in enumerate(zip(s.args.args, pts)))
     # Mojo parameters are immutable: copy any parameter the body reassigns
     assigned = {n.id for n in ast.walk(s) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     assigned |= {n.target.id for n in ast.walk(s) if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)}
@@ -787,11 +813,57 @@ def emit_function(conv, s):
     conv.emit(0, "")
 
 
+def root_name(n):
+    while isinstance(n, (ast.Attribute, ast.Subscript)):
+        n = n.value
+    return n.id if isinstance(n, ast.Name) else None
+
+
+def object_param_mutations(tree, conv):
+    """Index sets of object parameters each function changes (field writes, `.append` on a field, mut methods, or
+    passing it on to such a parameter); those become `mut` parameters. Fixpoint over calls between functions."""
+    fdefs = {s.name: s for s in tree.body if isinstance(s, ast.FunctionDef)}
+    conv.fmut = {f: set() for f in fdefs}
+    changed = True
+    while changed:
+        changed = False
+        for f, d in fdefs.items():
+            pts = conv.funcs[f][0]
+            objs = {a.arg: i for i, (a, t) in enumerate(zip(d.args.args, pts)) if (t or "").startswith("cls:")}
+            if not objs:
+                continue
+            hit = set()
+            for x in ast.walk(d):
+                if isinstance(x, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+                    for t in (x.targets if isinstance(x, ast.Assign) else [x.target]):
+                        if isinstance(t, (ast.Attribute, ast.Subscript)) and root_name(t) in objs:
+                            hit.add(objs[root_name(t)])
+                if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and root_name(x.func.value) in objs:
+                    r = root_name(x.func.value)
+                    if isinstance(x.func.value, ast.Name):
+                        cls = pts[objs[r]][4:]
+                        m = conv.classes[cls]["methods"].get(x.func.attr)
+                        if m and m[2]:
+                            hit.add(objs[r])
+                    elif x.func.attr == "append":
+                        hit.add(objs[r])
+                if isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id in conv.fmut:
+                    for i, a in enumerate(x.args):
+                        if isinstance(a, ast.Name) and a.id in objs and i in conv.fmut[x.func.id]:
+                            hit.add(objs[a.id])
+            if not hit <= conv.fmut[f]:
+                conv.fmut[f] |= hit
+                changed = True
+
+
 def convert(src):
     tree = ast.parse(src)
+    KNOWN_CLASSES.clear()
+    KNOWN_CLASSES.update(s.name for s in tree.body if isinstance(s, ast.ClassDef))
     funcs = collect_funcs(tree)
     conv = Conv(funcs)
     collect_classes(tree, conv)
+    object_param_mutations(tree, conv)
     conv.emit(0, "# Generated by RMojo tools/py2mojo/py2mojo.py")
     conv.emit(0, "")
     main_stmts = []
