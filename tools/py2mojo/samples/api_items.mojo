@@ -562,24 +562,24 @@ def price_of(item_id: Int) raises -> Int:
 
 
 def h_root() raises -> String:
-    return String("200 {") + String("\"message\":") + _js(String("hello")) + String(",") + String("\"ok\":") + _jb(True) + String("}")
+    return String("200 ") + String("{") + String("\"message\":") + _js(String("hello")) + String(",") + String("\"ok\":") + _jb(True) + String("}")
 
 
 def h_read_item(item_id: Int, q: String, qty: Int) raises -> String:
     if (item_id > 100):
         return String("404 {\"detail\":") + _js(String("item not found")) + String("}")
-    return String("200 {") + String("\"item_id\":") + String(item_id) + String(",") + String("\"q\":") + _js(q) + String(",") + String("\"total\":") + String((price_of(item_id) * qty)) + String("}")
+    return String("200 ") + String("{") + String("\"item_id\":") + String(item_id) + String(",") + String("\"q\":") + _js(q) + String(",") + String("\"total\":") + String((price_of(item_id) * qty)) + String("}")
 
 
 def h_tags(name: String, n: Int) raises -> String:
     var out = List[String]()
     for i in range(n):
         out.append(((name + String("-")) + String(i)))
-    return String("200 {") + String("\"user\":") + _js(name) + String(",") + String("\"tags\":") + _jls(out) + String(",") + String("\"count\":") + String(len(out)) + String("}")
+    return String("200 ") + String("{") + String("\"user\":") + _js(name) + String(",") + String("\"tags\":") + _jls(out) + String(",") + String("\"count\":") + String(len(out)) + String("}")
 
 
 def h_delete_item(item_id: Int) raises -> String:
-    return String("200 {") + String("\"deleted\":") + String(item_id) + String("}")
+    return String("200 ") + String("{") + String("\"deleted\":") + String(item_id) + String("}")
 
 
 def h_count() raises -> String:

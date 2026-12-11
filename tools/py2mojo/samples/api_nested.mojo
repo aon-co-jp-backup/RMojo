@@ -561,7 +561,7 @@ def h_create_user(user__name: String, user__age: Int, user__home__city: String, 
     if (user__age < 0):
         return String("400 {\"detail\":") + _js(String("bad age")) + String("}")
     var where = ((user__home__city + String("/")) + user__home__zip)
-    return String("200 {") + String("\"name\":") + _js(user__name) + String(",") + String("\"where\":") + _js(where) + String(",") + String("\"lat\":") + String(user__home__geo__lat) + String(",") + String("\"lng\":") + String(user__home__geo__lng) + String(",") + String("\"vip\":") + _jb(user__vip) + String(",") + String("\"next_age\":") + String((user__age + 1)) + String("}")
+    return String("200 ") + String("{") + String("\"name\":") + _js(user__name) + String(",") + String("\"where\":") + _js(where) + String(",") + String("\"lat\":") + String(user__home__geo__lat) + String(",") + String("\"lng\":") + String(user__home__geo__lng) + String(",") + String("\"vip\":") + _jb(user__vip) + String(",") + String("\"next_age\":") + String((user__age + 1)) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

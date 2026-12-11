@@ -1,0 +1,10 @@
+GET /buy/tea 200 {"name":"tea","price":3,"user":"guest"}
+GET /buy/tea?qty=9 418 {"message":"Oops! tea is sold out","retry":true}
+GET /buy/night 409 {"error":"shop","message":"closed at night"}
+GET /buy/free 400 {"detail":"nothing is free"}
+GET /buy/tea?who=mallory 403 {"banned":"user mallory","len":12}
+GET /buy/tea?who=mallory&qty=x 403 {"banned":"user mallory","len":12}
+GET /buy/tea?qty=x 422
+GET /whoami?who=bob 200 "bob"
+GET /whoami?who=nobody 409 {"error":"shop","message":""}
+GET /whoami?who=mallory 403 {"banned":"user mallory","len":12}

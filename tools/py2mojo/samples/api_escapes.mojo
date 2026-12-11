@@ -567,7 +567,7 @@ def _hex4(s: String, at: Int) -> Int:
 
 
 def h_post_msg(msg__text: String, msg__tag: String) raises -> String:
-    return String("200 {") + String("\"text\":") + _js(msg__text) + String(",") + String("\"len\":") + String(_ulen(msg__text)) + String(",") + String("\"tag\":") + _js(msg__tag) + String(",") + String("\"upper\":") + _js(msg__text.upper()) + String("}")
+    return String("200 ") + String("{") + String("\"text\":") + _js(msg__text) + String(",") + String("\"len\":") + String(_ulen(msg__text)) + String(",") + String("\"tag\":") + _js(msg__tag) + String(",") + String("\"upper\":") + _js(msg__text.upper()) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

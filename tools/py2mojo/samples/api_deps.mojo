@@ -578,17 +578,17 @@ def ratio(scale: Float64) raises -> Float64:
 
 
 def h_items(size: Int, offset: Int) raises -> String:
-    return String("200 {") + String("\"size\":") + String(size) + String(",") + String("\"offset\":") + String(offset) + String("}")
+    return String("200 ") + String("{") + String("\"size\":") + String(size) + String(",") + String("\"offset\":") + String(offset) + String("}")
 
 
 def h_me(user: String) raises -> String:
-    return String("200 {") + String("\"user\":") + _js(user) + String("}")
+    return String("200 ") + String("{") + String("\"user\":") + _js(user) + String("}")
 
 
 def h_report(uid: Int, user: String, size: Int, r: Float64) raises -> String:
     if ((user != String("admin")) and (uid != 1)):
         return String("404 {\"detail\":") + _js(String("no such report")) + String("}")
-    return String("200 {") + String("\"uid\":") + String(uid) + String(",") + String("\"by\":") + _js(user) + String(",") + String("\"size\":") + String(size) + String(",") + String("\"half\":") + String(r) + String("}")
+    return String("200 ") + String("{") + String("\"uid\":") + String(uid) + String(",") + String("\"by\":") + _js(user) + String(",") + String("\"size\":") + String(size) + String(",") + String("\"half\":") + String(r) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

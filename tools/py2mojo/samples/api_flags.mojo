@@ -564,7 +564,7 @@ def h_flags(f__name: String, f__on: Bool, f__bits: List[Bool], f__strict: Bool) 
         if b:
             count += 1
         flipped.append((not b))
-    return String("200 {") + String("\"name\":") + _js(f__name) + String(",") + String("\"on\":") + _jb(f__on) + String(",") + String("\"strict\":") + _jb(f__strict) + String(",") + String("\"count\":") + String(count) + String(",") + String("\"bits\":") + _jlb(f__bits) + String(",") + String("\"flipped\":") + _jlb(flipped) + String("}")
+    return String("200 ") + String("{") + String("\"name\":") + _js(f__name) + String(",") + String("\"on\":") + _jb(f__on) + String(",") + String("\"strict\":") + _jb(f__strict) + String(",") + String("\"count\":") + String(count) + String(",") + String("\"bits\":") + _jlb(f__bits) + String(",") + String("\"flipped\":") + _jlb(flipped) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

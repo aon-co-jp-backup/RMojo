@@ -570,7 +570,7 @@ def fizz(n: Int) raises -> String:
 def h_fizz_one(n: Int) raises -> String:
     if (n <= 0):
         return String("400 {\"detail\":") + _js(String("n must be positive")) + String("}")
-    return String("200 {") + String("\"n\":") + String(n) + String(",") + String("\"say\":") + _js(fizz(n)) + String("}")
+    return String("200 ") + String("{") + String("\"n\":") + String(n) + String(",") + String("\"say\":") + _js(fizz(n)) + String("}")
 
 
 def h_fizz_range(upto: Int, sep: String) raises -> String:
@@ -584,34 +584,34 @@ def h_fizz_range(upto: Int, sep: String) raises -> String:
         if (joined != String("")):
             joined += sep
         joined += w
-    return String("200 {") + String("\"upto\":") + String(upto) + String(",") + String("\"text\":") + _js(joined) + String(",") + String("\"words\":") + _jls(words) + String("}")
+    return String("200 ") + String("{") + String("\"upto\":") + String(upto) + String(",") + String("\"text\":") + _js(joined) + String(",") + String("\"words\":") + _jls(words) + String("}")
 
 
 def h_echo(word: String, times: Int) raises -> String:
     var nums = List[Int]()
     for i in range(times):
         nums.append((i * i))
-    return String("200 {") + String("\"word\":") + _js(word.upper()) + String(",") + String("\"squares\":") + _jli(nums) + String(",") + String("\"quoted\":") + _js(((String("say \"") + word) + String("\""))) + String("}")
+    return String("200 ") + String("{") + String("\"word\":") + _js(word.upper()) + String(",") + String("\"squares\":") + _jli(nums) + String(",") + String("\"quoted\":") + _js(((String("say \"") + word) + String("\""))) + String("}")
 
 
 def h_r_a() raises -> String:
-    return String("200 {") + String("\"r\":") + _js(String("a")) + String("}")
+    return String("200 ") + String("{") + String("\"r\":") + _js(String("a")) + String("}")
 
 
 def h_r_b(k: Int) raises -> String:
-    return String("200 {") + String("\"r\":") + _js(String("b")) + String(",") + String("\"k\":") + String(k) + String("}")
+    return String("200 ") + String("{") + String("\"r\":") + _js(String("b")) + String(",") + String("\"k\":") + String(k) + String("}")
 
 
 def h_r_c() raises -> String:
-    return String("200 {") + String("\"r\":") + _js(String("c")) + String("}")
+    return String("200 ") + String("{") + String("\"r\":") + _js(String("c")) + String("}")
 
 
 def h_r_d(name: String) raises -> String:
-    return String("200 {") + String("\"deleted\":") + _js(name) + String("}")
+    return String("200 ") + String("{") + String("\"deleted\":") + _js(name) + String("}")
 
 
 def h_r_e(tag: String) raises -> String:
-    return String("200 {") + String("\"tag\":") + _js(tag) + String("}")
+    return String("200 ") + String("{") + String("\"tag\":") + _js(tag) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

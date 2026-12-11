@@ -572,7 +572,7 @@ def h_series(s__label: String, s__values: List[Float64], s__scale: Float64) rais
     var mean = Float64(0.0)
     if (len(s__values) > 0):
         mean = (total / _nzf(Float64(len(s__values)), "float division by zero"))
-    return String("200 {") + String("\"label\":") + _js(s__label) + String(",") + String("\"n\":") + String(len(s__values)) + String(",") + String("\"total\":") + String(total) + String(",") + String("\"mean\":") + String(mean) + String(",") + String("\"scaled\":") + _jlf(scaled) + String(",") + String("\"values\":") + _jlf(s__values) + String("}")
+    return String("200 ") + String("{") + String("\"label\":") + _js(s__label) + String(",") + String("\"n\":") + String(len(s__values)) + String(",") + String("\"total\":") + String(total) + String(",") + String("\"mean\":") + String(mean) + String(",") + String("\"scaled\":") + _jlf(scaled) + String(",") + String("\"values\":") + _jlf(s__values) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

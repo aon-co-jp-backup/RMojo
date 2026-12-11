@@ -639,6 +639,19 @@ class RouteConv(Conv):
             raise Unsupported("model object %s used as a whole (only its fields)" % n.id)
         return super().expr(n, env, want)
 
+    def json_value(self, v, env):
+        if isinstance(v, ast.Dict):
+            parts = []
+            for k, val in zip(v.keys, v.values):
+                if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
+                    raise Unsupported("non-string JSON key")
+                txt, t = self.expr(val, env)
+                parts.append('String(%s) + %s' % (q(('"%s":' % k.value)), json_of(txt, t)))
+            body = ' + String(",") + '.join(parts) if parts else 'String("")'
+            return 'String("{") + %s + String("}")' % body
+        txt, t = self.expr(v, env)
+        return json_of(txt, t)
+
     def http_exc(self, s, env):
         kw = {k.arg: k.value for k in s.exc.keywords}
         args = list(s.exc.args)
@@ -652,6 +665,32 @@ class RouteConv(Conv):
         return 'String("%d {\\"detail\\":") + %s + String("}")' % (code.value, json_of(txt, t))
 
     def stmt(self, s, env, ind):
+        excs = getattr(self, "excs", {})
+        if isinstance(s, ast.Try) and (excs or getattr(self, "has_deps", False)):
+            # `except Exception` would also catch the markers used for HTTPException and custom exceptions
+            raise Unsupported("try/except in an app with dependencies or exception handlers")
+        if isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) and isinstance(s.exc.func, ast.Name) \
+                and s.exc.func.id in excs:
+            e = s.exc
+            if e.keywords or len(e.args) > 1:
+                raise Unsupported("raise %s with several arguments" % e.func.id)
+            m = 'String("")'
+            if e.args:
+                m, t = self.expr(e.args[0], env)
+                if t != "str":
+                    raise Unsupported("raise %s: the message must be a str" % e.func.id)
+            # str(exc) is the message; the router hands it to the matching @app.exception_handler
+            self.emit(ind, 'raise Error(String("!exc %s ") + %s)' % (e.func.id, m))
+            return
+        if isinstance(s, ast.Return) and getattr(self, "in_exc_handler", False):
+            v = s.value
+            kw = {k.arg: k.value for k in v.keywords} if isinstance(v, ast.Call) else {}
+            if not (isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == "JSONResponse"
+                    and not v.args and set(kw) == {"status_code", "content"}
+                    and isinstance(kw["status_code"], ast.Constant) and isinstance(kw["status_code"].value, int)):
+                raise Unsupported("exception handler must return JSONResponse(status_code=N, content=...)")
+            self.emit(ind, "return String(\"%d \") + %s" % (kw["status_code"].value, self.json_value(kw["content"], env)))
+            return
         if getattr(self, "in_dep", False) and isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) \
                 and isinstance(s.exc.func, ast.Name) and s.exc.func.id == "HTTPException":
             # a dependency stops the request: the router turns this marker back into the response
@@ -660,19 +699,7 @@ class RouteConv(Conv):
         if not self.in_handler:
             return super().stmt(s, env, ind)
         if isinstance(s, ast.Return) and s.value is not None:
-            v = s.value
-            if isinstance(v, ast.Dict):
-                parts = []
-                for k, val in zip(v.keys, v.values):
-                    if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
-                        raise Unsupported("non-string JSON key")
-                    txt, t = self.expr(val, env)
-                    parts.append('String(%s) + %s' % (q(('"%s":' % k.value)), json_of(txt, t)))
-                body = ' + String(",") + '.join(parts) if parts else 'String("")'
-                self.emit(ind, 'return String("200 {") + %s + String("}")' % body)
-                return
-            txt, t = self.expr(v, env)
-            self.emit(ind, 'return String("200 ") + %s' % json_of(txt, t))
+            self.emit(ind, 'return String("200 ") + %s' % self.json_value(s.value, env))
             return
         if isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) and isinstance(s.exc.func, ast.Name) \
                 and s.exc.func.id == "HTTPException":
@@ -722,11 +749,14 @@ def route_of(fn):
 def convert(src):
     tree = ast.parse(src)
     funcs, routes, plain, requests, models = {}, [], [], None, {}
+    excs, exc_handlers = {}, {}  # exception class -> parent (None: Exception); class -> handler FunctionDef
     for s in tree.body:
         if isinstance(s, (ast.Import, ast.ImportFrom)):
             mod = s.module if isinstance(s, ast.ImportFrom) else None
             names = {a.name for a in s.names}
-            if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException", "Depends"}:
+            if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException", "Depends", "Request"}:
+                continue
+            if mod in ("fastapi.responses", "starlette.responses") and names <= {"JSONResponse"}:
                 continue
             if mod == "pydantic" and names <= {"BaseModel"}:
                 continue
@@ -740,6 +770,14 @@ def convert(src):
             if name == "REQUESTS":
                 requests = ast.literal_eval(s.value)
                 continue
+        if isinstance(s, ast.ClassDef) and len(s.bases) == 1 and isinstance(s.bases[0], ast.Name) \
+                and (s.bases[0].id == "Exception" or s.bases[0].id in excs) and not s.decorator_list and not s.keywords:
+            # a custom exception: only a docstring / pass (str(exc) is then the message, as in Python)
+            if not all(isinstance(b, ast.Pass) or (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))
+                       for b in s.body):
+                raise Unsupported("exception class %s with a body (only pass/docstring)" % s.name)
+            excs[s.name] = None if s.bases[0].id == "Exception" else s.bases[0].id
+            continue
         if isinstance(s, ast.ClassDef) and [ast.unparse(b) for b in s.bases] == ["BaseModel"] and not s.decorator_list:
             # request body model: flat fields of int/str/bool, optional literal defaults
             fields = []
@@ -772,6 +810,15 @@ def convert(src):
             continue
         if isinstance(s, ast.Expr) and ast.unparse(s.value) == "rfastapi.accelerate(app)":
             # accelerate only narrows route candidates; RFastAPI's equivalence tests keep status/body identical
+            continue
+        if isinstance(s, ast.FunctionDef) and len(s.decorator_list) == 1 and isinstance(s.decorator_list[0], ast.Call) \
+                and ast.unparse(s.decorator_list[0].func) == "app.exception_handler":
+            d = s.decorator_list[0]
+            if len(d.args) != 1 or d.keywords or not isinstance(d.args[0], ast.Name) or d.args[0].id not in excs \
+                    or d.args[0].id in exc_handlers:
+                raise Unsupported("exception_handler for %s (custom Exception subclasses defined above, once)"
+                                  % ast.unparse(d.args))
+            exc_handlers[d.args[0].id] = s
             continue
         if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
             r = route_of(s)
@@ -835,6 +882,8 @@ def convert(src):
     conv.emit(0, "")
     conv.emit(0, "")
     from py2mojo import emit_function
+    conv.excs = excs
+    conv.has_deps = bool(deps)
     for s in plain:
         emit_function(conv, s)
     conv.in_dep = True
@@ -842,6 +891,57 @@ def convert(src):
         s.args.defaults = []  # the router passes every value
         emit_function(conv, s)
     conv.in_dep = False
+    for cname, h in exc_handlers.items():
+        a = h.args
+        if len(a.args) != 2 or a.defaults or a.vararg or a.kwarg or a.kwonlyargs \
+                or ast.unparse(a.args[0].annotation or ast.Constant(None)) != "Request" \
+                or not (isinstance(a.args[1].annotation, ast.Name) and a.args[1].annotation.id == cname):
+            raise Unsupported("exception handler %s must be (request: Request, exc: %s)" % (h.name, cname))
+        rq, ex = a.args[0].arg, a.args[1].arg
+        # str(exc) and {exc} in an f-string are the message; anything else about exc or request is refused
+        class Msg(ast.NodeTransformer):
+            def visit_Call(self, n):
+                self.generic_visit(n)
+                if isinstance(n.func, ast.Name) and n.func.id == "str" and len(n.args) == 1 and not n.keywords \
+                        and isinstance(n.args[0], ast.Name) and n.args[0].id == ex:
+                    return ast.Name(id="exc__msg", ctx=ast.Load())
+                return n
+
+            def visit_FormattedValue(self, n):
+                if isinstance(n.value, ast.Name) and n.value.id == ex and n.conversion == -1 and n.format_spec is None:
+                    n.value = ast.Name(id="exc__msg", ctx=ast.Load())
+                    return n
+                return self.generic_visit(n)
+        body = [Msg().visit(b) for b in h.body]
+        for b in body:
+            for n in ast.walk(b):
+                if isinstance(n, ast.Name) and n.id in (rq, ex):
+                    raise Unsupported("exception handler %s uses %s other than str(%s)" % (h.name, n.id, ex))
+        conv.emit(0, "def x_%s(exc__msg: String) raises -> String:" % h.name)
+        conv.in_exc_handler = True
+        conv.ret = "str"
+        conv.params = {"exc__msg"}
+        conv.body(body, {"exc__msg": "str"}, 1)
+        conv.in_exc_handler = False
+        conv.emit(0, "")
+        conv.emit(0, "")
+    if excs:
+        # Starlette looks the handler up along the exception's MRO; with none, the error propagates
+        conv.emit(0, "def _route_err(m: String) raises -> String:")
+        conv.emit(1, "if _slice(m, 0, 6) == \"!http \":")
+        conv.emit(2, "return _slice(m, 6, m.byte_length())")
+        for cname in excs:
+            c = cname
+            while c is not None and c not in exc_handlers:
+                c = excs[c]
+            if c is None:
+                continue
+            mark = "!exc %s " % cname
+            conv.emit(1, "if _slice(m, 0, %d) == %s:" % (len(mark), q(mark)))
+            conv.emit(2, "return x_%s(_slice(m, %d, m.byte_length()))" % (exc_handlers[c].name, len(mark)))
+        conv.emit(1, "raise Error(m)")
+        conv.emit(0, "")
+        conv.emit(0, "")
 
     infos = []
     conv.in_handler = True
@@ -936,10 +1036,13 @@ def convert(src):
             conv.emit(4, "try:")
             conv.emit(5, "dv_%s = %s(%s)" % (d, d, ", ".join(dargs)))
             conv.emit(4, "except _e:")
-            conv.emit(5, "var m = String(_e)")
-            conv.emit(5, "if _slice(m, 0, 6) == \"!http \":")
-            conv.emit(6, "return _slice(m, 6, m.byte_length())")
-            conv.emit(5, "raise Error(m)")
+            if excs:
+                conv.emit(5, "return _route_err(String(_e))")
+            else:
+                conv.emit(5, "var m = String(_e)")
+                conv.emit(5, "if _slice(m, 0, 6) == \"!http \":")
+                conv.emit(6, "return _slice(m, 6, m.byte_length())")
+                conv.emit(5, "raise Error(m)")
         if done:
             conv.emit(3, "if bad:")
             conv.emit(4, "return String(\"422\")")
@@ -1015,7 +1118,13 @@ def convert(src):
                 call.append("dv_%s" % d)
                 continue
             call.append(scalar_arg(conv, name, name, t, kind, d, segs, 'return String("422")'))
-        conv.emit(3, "return %s(%s)" % (hname, ", ".join(call)))
+        if excs:
+            conv.emit(3, "try:")
+            conv.emit(4, "return %s(%s)" % (hname, ", ".join(call)))
+            conv.emit(3, "except _e:")
+            conv.emit(4, "return _route_err(String(_e))")
+        else:
+            conv.emit(3, "return %s(%s)" % (hname, ", ".join(call)))
     conv.emit(1, "if path_matched:")
     conv.emit(2, 'return String("405 {\\"detail\\":\\"Method Not Allowed\\"}")')
     conv.emit(1, 'return String("404 {\\"detail\\":\\"Not Found\\"}")')

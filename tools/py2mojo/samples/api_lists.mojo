@@ -570,7 +570,7 @@ def h_batch(b__name: String, b__nums: List[Int], b__tags: List[String]) raises -
     for n in b__nums:
         if ((n % 2) == 0):
             evens.append(n)
-    return String("200 {") + String("\"name\":") + _js(b__name) + String(",") + String("\"count\":") + String(len(b__nums)) + String(",") + String("\"total\":") + String(total) + String(",") + String("\"tags\":") + _jls(b__tags) + String(",") + String("\"joined\":") + _js(joined) + String(",") + String("\"evens\":") + _jli(evens) + String(",") + String("\"nums\":") + _jli(b__nums) + String("}")
+    return String("200 ") + String("{") + String("\"name\":") + _js(b__name) + String(",") + String("\"count\":") + String(len(b__nums)) + String(",") + String("\"total\":") + String(total) + String(",") + String("\"tags\":") + _jls(b__tags) + String(",") + String("\"joined\":") + _js(joined) + String(",") + String("\"evens\":") + _jli(evens) + String(",") + String("\"nums\":") + _jli(b__nums) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

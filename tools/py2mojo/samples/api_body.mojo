@@ -592,7 +592,7 @@ def h_create_item(item__name: String, item__price: Int, item__qty: Int, item__gi
         return String("400 {\"detail\":") + _js(String("negative price")) + String("}")
     var total = (item__price * item__qty)
     var label = (item__name.upper() + (String(" (gift)") if item__gift else String("")))
-    return String("200 {") + String("\"name\":") + _js(item__name) + String(",") + String("\"total\":") + String(total) + String(",") + String("\"label\":") + _js(label) + String(",") + String("\"gift\":") + _jb(item__gift) + String("}")
+    return String("200 ") + String("{") + String("\"name\":") + _js(item__name) + String(",") + String("\"total\":") + String(total) + String(",") + String("\"label\":") + _js(label) + String(",") + String("\"gift\":") + _jb(item__gift) + String("}")
 
 
 def h_put_note(item_id: Int, note__text: String, loud: Int) raises -> String:
@@ -609,7 +609,7 @@ def h_put_note(item_id: Int, note__text: String, loud: Int) raises -> String:
     if (w != String("")):
         words.append(w)
     var shown = (note__text.upper() if (loud == 1) else note__text)
-    return String("200 {") + String("\"item_id\":") + String(item_id) + String(",") + String("\"text\":") + _js(shown) + String(",") + String("\"words\":") + _jls(words) + String(",") + String("\"n\":") + String(len(words)) + String("}")
+    return String("200 ") + String("{") + String("\"item_id\":") + String(item_id) + String(",") + String("\"text\":") + _js(shown) + String(",") + String("\"words\":") + _jls(words) + String(",") + String("\"n\":") + String(len(words)) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

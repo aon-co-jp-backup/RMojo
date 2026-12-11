@@ -562,11 +562,11 @@ def h_create_order(order__item: String, order__price: Float64, order__qty: Int, 
         return String("400 {\"detail\":") + _js(String("negative price")) + String("}")
     var sub = (order__price * Float64(order__qty))
     var tax = (sub * order__rate)
-    return String("200 {") + String("\"item\":") + _js(order__item) + String(",") + String("\"subtotal\":") + String(sub) + String(",") + String("\"tax\":") + String(tax) + String(",") + String("\"total\":") + String((sub + tax)) + String(",") + String("\"half\":") + String((order__price / Float64(2))) + String("}")
+    return String("200 ") + String("{") + String("\"item\":") + _js(order__item) + String(",") + String("\"subtotal\":") + String(sub) + String(",") + String("\"tax\":") + String(tax) + String(",") + String("\"total\":") + String((sub + tax)) + String(",") + String("\"half\":") + String((order__price / Float64(2))) + String("}")
 
 
 def h_scale(k: Int, by: Int) raises -> String:
-    return String("200 {") + String("\"k\":") + String(k) + String(",") + String("\"v\":") + String((k * by)) + String("}")
+    return String("200 ") + String("{") + String("\"k\":") + String(k) + String(",") + String("\"v\":") + String((k * by)) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:

@@ -155,6 +155,20 @@ class Refuses(unittest.TestCase):
             with self.assertRaises(Unsupported):
                 fastapi2mojo.convert(bad)
 
+    def test_exception_handler_limits(self):
+        head = ("from fastapi import FastAPI, Request\nfrom fastapi.responses import JSONResponse\napp = FastAPI()\n"
+                "class E(Exception):\n    pass\n")
+        h = "@app.exception_handler(E)\ndef h(request: Request, exc: E):\n    return JSONResponse(status_code=418, content={'m': str(exc)})\n"
+        route = "@app.get('/a')\ndef a():\n    raise E('x')\nREQUESTS = []\n"
+        self.assertIn("_route_err", fastapi2mojo.convert(head + h + route))
+        for bad in (head + h.replace("str(exc)", "exc.args") + route,              # only str(exc) / {exc}
+                    head + h.replace("JSONResponse(status_code=418, content=", "dict(x=") + route,
+                    head.replace("    pass", "    code = 3") + h + route,          # exception classes stay empty
+                    head + h + route.replace("raise E('x')", "try:\n        raise E('x')\n    except Exception:\n        return 1"),
+                    head + h + h.replace("def h", "def h2") + route):           # two handlers for one class
+            with self.assertRaises(Unsupported):
+                fastapi2mojo.convert(bad)
+
     def test_route_shape(self):
         out = fastapi2mojo.convert("from rfastapi import FastAPI\napp = FastAPI()\n@app.get('/a/{k}')\ndef a(k: int):\n    return {'k': k}\nREQUESTS = [('GET', '/a/1')]\n")
         self.assertIn('def h_a(k: Int) raises -> String:', out)

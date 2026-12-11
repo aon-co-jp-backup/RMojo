@@ -561,15 +561,15 @@ def h_scale(factor: Float64, x: Int, neg: Bool) raises -> String:
     var v = (factor * Float64(x))
     if neg:
         v = (-v)
-    return String("200 {") + String("\"factor\":") + String(factor) + String(",") + String("\"x\":") + String(x) + String(",") + String("\"value\":") + String(v) + String("}")
+    return String("200 ") + String("{") + String("\"factor\":") + String(factor) + String(",") + String("\"x\":") + String(x) + String(",") + String("\"value\":") + String(v) + String("}")
 
 
 def h_flag(on: Bool, name: String) raises -> String:
-    return String("200 {") + String("\"on\":") + _jb(on) + String(",") + String("\"name\":") + _js(name) + String("}")
+    return String("200 ") + String("{") + String("\"on\":") + _jb(on) + String(",") + String("\"name\":") + _js(name) + String("}")
 
 
 def h_page(n: Int, size: Float64) raises -> String:
-    return String("200 {") + String("\"n\":") + String(n) + String(",") + String("\"size\":") + String(size) + String("}")
+    return String("200 ") + String("{") + String("\"n\":") + String(n) + String(",") + String("\"size\":") + String(size) + String("}")
 
 
 def handle(method: String, target: String, body: String) raises -> String:
