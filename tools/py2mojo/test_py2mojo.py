@@ -169,6 +169,19 @@ class Refuses(unittest.TestCase):
             with self.assertRaises(Unsupported):
                 fastapi2mojo.convert(bad)
 
+    def test_http_exception_handler_limits(self):
+        head = ("from fastapi import FastAPI, HTTPException, Request\nfrom fastapi.responses import JSONResponse\napp = FastAPI()\n"
+                "@app.exception_handler(HTTPException)\ndef h(request: Request, exc: HTTPException):\n")
+        route = "@app.get('/a')\ndef a():\n    raise HTTPException(status_code=400, detail='x')\nREQUESTS = []\n"
+        ok = head + "    return JSONResponse(status_code=exc.status_code, content={'e': exc.detail})\n" + route
+        self.assertIn("return x_h(400, ", fastapi2mojo.convert(ok))
+        for body in ("    return JSONResponse(status_code=400, content={'e': exc.detail + '!'})\n",   # detail is JSON text
+                     "    if exc.detail == 'x':\n        return JSONResponse(status_code=1, content={})\n    return JSONResponse(status_code=2, content={})\n",
+                     "    return JSONResponse(status_code=400, content={'e': str(exc)})\n",
+                     "    return JSONResponse(status_code=400, content={'u': request.url})\n"):
+            with self.assertRaises(Unsupported):
+                fastapi2mojo.convert(head + body + route)
+
     def test_route_shape(self):
         out = fastapi2mojo.convert("from rfastapi import FastAPI\napp = FastAPI()\n@app.get('/a/{k}')\ndef a(k: int):\n    return {'k': k}\nREQUESTS = [('GET', '/a/1')]\n")
         self.assertIn('def h_a(k: Int) raises -> String:', out)

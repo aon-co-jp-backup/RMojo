@@ -1,0 +1,4 @@
+GET /a/1 200 1
+GET /a/-1 401 {"message":"negative"}
+GET /zzz 404 {"detail":"Not Found"}
+DELETE /a/1 405 {"detail":"Method Not Allowed"}

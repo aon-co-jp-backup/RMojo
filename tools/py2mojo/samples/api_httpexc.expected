@@ -1,0 +1,8 @@
+GET /items/3 200 {"n":3}
+GET /items/42 404 {"ok":false,"status":404,"kind":"client","error":"no item 42"}
+GET /items/7 503 {"ok":false,"status":503,"kind":"server","error":7}
+GET /items/x 422
+GET /me 401 {"ok":false,"status":401,"kind":"client","error":"login first"}
+GET /me?t=bob 200 {"user":"bob"}
+GET /nowhere 404 {"ok":false,"status":404,"kind":"client","error":"Not Found"}
+POST /items/3 405 {"ok":false,"status":405,"kind":"client","error":"Method Not Allowed"}

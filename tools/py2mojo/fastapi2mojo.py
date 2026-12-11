@@ -332,6 +332,8 @@ def _jls(xs: List[String]) -> String:
 
 
 def json_of(text, t):
+    if t == "rawjson":  # exc.detail inside an HTTPException handler: already JSON text
+        return text
     if t in ("int", "float"):
         return "String(%s)" % text
     if t == "str":
@@ -760,6 +762,9 @@ class RouteConv(Conv):
         if detail is None:
             raise Unsupported("HTTPException without detail")
         txt, t = self.expr(detail, env)
+        if getattr(self, "http_h", None):
+            # an overridden HTTPException handler builds the response from status_code and the detail's JSON
+            return "x_%s(%d, %s)" % (self.http_h, code.value, json_of(txt, t))
         return 'String("%d {\\"detail\\":") + %s + String("}")' % (code.value, json_of(txt, t))
 
     def stmt(self, s, env, ind):
@@ -784,10 +789,12 @@ class RouteConv(Conv):
             v = s.value
             kw = {k.arg: k.value for k in v.keywords} if isinstance(v, ast.Call) else {}
             if not (isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == "JSONResponse"
-                    and not v.args and set(kw) == {"status_code", "content"}
-                    and isinstance(kw["status_code"], ast.Constant) and isinstance(kw["status_code"].value, int)):
-                raise Unsupported("exception handler must return JSONResponse(status_code=N, content=...)")
-            self.emit(ind, "return String(\"%d \") + %s" % (kw["status_code"].value, self.json_value(kw["content"], env)))
+                    and not v.args and set(kw) == {"status_code", "content"}):
+                raise Unsupported("exception handler must return JSONResponse(status_code=..., content=...)")
+            ctxt, ct = self.expr(kw["status_code"], env)
+            if ct != "int":
+                raise Unsupported("exception handler status_code must be an int")
+            self.emit(ind, "return String(%s) + String(\" \") + %s" % (ctxt, self.json_value(kw["content"], env)))
             return
         if getattr(self, "in_dep", False) and isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) \
                 and isinstance(s.exc.func, ast.Name) and s.exc.func.id == "HTTPException":
@@ -868,12 +875,16 @@ def route_of(fn):
 def convert(src):
     tree = ast.parse(src)
     funcs, routes, plain, requests, models = {}, [], [], None, {}
-    excs, exc_handlers = {}, {}  # exception class -> parent (None: Exception); class -> handler FunctionDef
+    excs, exc_handlers, http_handlers, http_alias = {}, {}, {}, None  # exception class -> parent (None: Exception); class -> handler FunctionDef
     for s in tree.body:
         if isinstance(s, (ast.Import, ast.ImportFrom)):
             mod = s.module if isinstance(s, ast.ImportFrom) else None
             names = {a.name for a in s.names}
             if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException", "Depends", "Request", "Header", "Cookie"}:
+                continue
+            if mod == "starlette.exceptions" and len(s.names) == 1 and s.names[0].name == "HTTPException" \
+                    and s.names[0].asname:
+                http_alias = s.names[0].asname  # Starlette's HTTPException: also routing's 404/405
                 continue
             if mod in ("fastapi.responses", "starlette.responses") and names <= {"JSONResponse"}:
                 continue
@@ -933,6 +944,10 @@ def convert(src):
         if isinstance(s, ast.FunctionDef) and len(s.decorator_list) == 1 and isinstance(s.decorator_list[0], ast.Call) \
                 and ast.unparse(s.decorator_list[0].func) == "app.exception_handler":
             d = s.decorator_list[0]
+            if len(d.args) == 1 and not d.keywords and isinstance(d.args[0], ast.Name) \
+                    and d.args[0].id in ("HTTPException", http_alias) and d.args[0].id not in http_handlers:
+                http_handlers[d.args[0].id] = s
+                continue
             if len(d.args) != 1 or d.keywords or not isinstance(d.args[0], ast.Name) or d.args[0].id not in excs \
                     or d.args[0].id in exc_handlers:
                 raise Unsupported("exception_handler for %s (custom Exception subclasses defined above, once)"
@@ -1007,6 +1022,8 @@ def convert(src):
     from py2mojo import emit_function
     conv.excs = excs
     conv.has_deps = bool(deps)
+    fa_h = http_handlers.get("HTTPException") or http_handlers.get(http_alias)
+    conv.http_h = fa_h.name if fa_h else None
     for s in plain:
         emit_function(conv, s)
     conv.in_dep = True
@@ -1014,6 +1031,45 @@ def convert(src):
         s.args.defaults = []  # the router passes every value
         emit_function(conv, s)
     conv.in_dep = False
+    fa_h = http_handlers.get("HTTPException") or http_handlers.get(http_alias)
+    st_h = http_handlers.get(http_alias)
+    for cname, h in http_handlers.items():
+        a = h.args
+        if len(a.args) != 2 or a.defaults or a.vararg or a.kwarg or a.kwonlyargs \
+                or ast.unparse(a.args[0].annotation or ast.Constant(None)) != "Request" \
+                or not (isinstance(a.args[1].annotation, ast.Name) and a.args[1].annotation.id == cname):
+            raise Unsupported("exception handler %s must be (request: Request, exc: %s)" % (h.name, cname))
+        rq, ex = a.args[0].arg, a.args[1].arg
+        # exc.status_code (int) anywhere; exc.detail only as a value of the response's content dict (copied as JSON)
+        allowed = set()
+        for r in ast.walk(h):
+            if isinstance(r, ast.Return) and isinstance(r.value, ast.Call):
+                for k in r.value.keywords:
+                    if k.arg == "content" and isinstance(k.value, ast.Dict):
+                        allowed |= {id(v) for v in k.value.values}
+
+        class Fields(ast.NodeTransformer):
+            def visit_Attribute(self, n):
+                if isinstance(n.value, ast.Name) and n.value.id == ex:
+                    if n.attr == "status_code":
+                        return ast.Name(id="exc__code", ctx=ast.Load())
+                    if n.attr == "detail" and id(n) in allowed:
+                        return ast.Name(id="exc__detail", ctx=ast.Load())
+                return self.generic_visit(n)
+        body = [Fields().visit(b) for b in h.body]
+        for b in body:
+            for n in ast.walk(b):
+                if isinstance(n, ast.Name) and n.id in (rq, ex):
+                    raise Unsupported("HTTPException handler %s: only exc.status_code, and exc.detail as a content "
+                                      "value, may be used" % h.name)
+        conv.emit(0, "def x_%s(exc__code: Int, exc__detail: String) raises -> String:" % h.name)
+        conv.in_exc_handler = True
+        conv.ret = "str"
+        conv.params = {"exc__code", "exc__detail"}
+        conv.body(body, {"exc__code": "int", "exc__detail": "rawjson"}, 1)
+        conv.in_exc_handler = False
+        conv.emit(0, "")
+        conv.emit(0, "")
     for cname, h in exc_handlers.items():
         a = h.args
         if len(a.args) != 2 or a.defaults or a.vararg or a.kwarg or a.kwonlyargs \
@@ -1126,7 +1182,9 @@ def convert(src):
               % (", headers: String" if uses_headers else ""))
     conv.emit(1, "var qi = _find(target, \"?\", 0)")
     conv.emit(1, "var path = target if qi < 0 else _slice(target, 0, qi)")
-    if any(kind == "query" for _m, _s, ps, _h in infos for _n, _t, kind, _d in ps):
+    if any(kind == "query" for _m, _s, ps, _h in infos for _n, _t, kind, _d in ps) or any(
+            xk is None and "{%s}" % x not in sg for _m, sg, ps, _h in infos for _n, _t, kind, d in ps if kind == "dep"
+            for x, _xt, _xd, xk in dep_params[d]):
         conv.emit(1, "var qs = String(\"\") if qi < 0 else _slice(target, qi + 1, target.byte_length())")
     conv.emit(1, "var segs = _split_path(path)")
     conv.emit(1, "var path_matched = False")
@@ -1249,8 +1307,13 @@ def convert(src):
         else:
             conv.emit(3, "return %s(%s)" % (hname, ", ".join(call)))
     conv.emit(1, "if path_matched:")
-    conv.emit(2, 'return String("405 {\\"detail\\":\\"Method Not Allowed\\"}")')
-    conv.emit(1, 'return String("404 {\\"detail\\":\\"Not Found\\"}")')
+    if st_h:
+        # routing raises Starlette's HTTPException, which only a handler for that class sees
+        conv.emit(2, 'return x_%s(405, String("\\"Method Not Allowed\\""))' % st_h.name)
+        conv.emit(1, 'return x_%s(404, String("\\"Not Found\\""))' % st_h.name)
+    else:
+        conv.emit(2, 'return String("405 {\\"detail\\":\\"Method Not Allowed\\"}")')
+        conv.emit(1, 'return String("404 {\\"detail\\":\\"Not Found\\"}")')
     conv.emit(0, "")
     conv.emit(0, "")
     conv.emit(0, "def main() raises:")

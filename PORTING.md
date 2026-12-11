@@ -701,3 +701,19 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 - Invalid UTF-8 (Starlette replaces it with U+FFFD) is not supported: the generated code raises instead of producing different text.
 - Implementation note (found by measurement): RMojo cannot read a declaration without a value such as `var n: Int`, which made every API sample DIFF there; the helper `_u8more` now returns the length from the lead byte.
 - **Measured**: the `api_params` sample gained 5 requests (umlaut, kanji, emoji, `%41%42` and `%25`, `+` in a path); **all 30 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo** (compared with the real FastAPI 0.166.0 output). `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.
+
+## 2026-12-11 追記(34): HTTPException ハンドラーの上書き / Overriding the HTTPException handler
+**日本語**:
+- `fastapi2mojo.py`: `@app.exception_handler(HTTPException)`(FastAPI の)と `@app.exception_handler(StarletteHTTPException)`(`from starlette.exceptions import HTTPException as StarletteHTTPException`)に対応。ハンドラーは `exc.status_code`(int、式の中で自由に使える)と `exc.detail`(応答の `content` の辞書の値としてだけ。str・int などの JSON をそのまま写す)を使い、`JSONResponse(status_code=式, content={...})` を返す。
+- **FastAPI と同じ範囲**(実測): FastAPI の `HTTPException` へのハンドラーは、経路と依存性の `raise HTTPException` だけを受ける。経路が見つからない 404・メソッド違いの 405 は Starlette の HTTPException なので、Starlette の側に登録したハンドラーだけが受ける(`api_httpexc2` で FastAPI 側の登録だけなら 404/405 は既定の `{"detail":…}` のまま、`api_httpexc` で Starlette 側なら上書きされることを確認)。422(検証エラー)は別の例外なので変わらない。
+- **既存の不具合を修正**: 依存性だけがクエリ引数を使う経路で、生成コードがクエリ文字列の変数 `qs` を宣言せず、Mojo がコンパイルエラーになっていた(新しい見本で発見)。
+- **拒否**: `exc.detail` を辞書の値以外で使う(比較・連結など。中身は JSON の文字列なので意味が変わる)、`str(exc)`、`request` の使用。
+- **実測**: 新しい見本 `api_httpexc`(8要求)・`api_httpexc2`(4要求)を含む**全32見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(本物の FastAPI 0.166.0 の出力と比較)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(拒否の試験を追加)。RMojo 本体は変更なし。
+- 次: `yield` の依存性。
+**English**:
+- `fastapi2mojo.py`: `@app.exception_handler(HTTPException)` (FastAPI's) and `@app.exception_handler(StarletteHTTPException)` (`from starlette.exceptions import HTTPException as StarletteHTTPException`) are supported. The handler may use `exc.status_code` (an int, usable in any expression) and `exc.detail` (only as a value in the response's `content` dict; its JSON, str or int, is copied as is), and returns `JSONResponse(status_code=expr, content={...})`.
+- **Same scope as FastAPI** (measured): a handler for FastAPI's `HTTPException` only receives `raise HTTPException` from routes and dependencies. Routing's 404 (no route) and 405 (wrong method) are Starlette's HTTPException, so only a handler registered for Starlette's class receives them (`api_httpexc2`, registered for FastAPI's class, keeps the default `{"detail":…}` for 404/405; `api_httpexc`, registered for Starlette's, overrides them). 422 (validation) is a different exception and stays unchanged.
+- **Fix of an existing bug**: when only a dependency used query parameters, the generated code did not declare the query string variable `qs`, and Mojo failed to compile (found with the new sample).
+- **Refused**: using `exc.detail` other than as a dict value (comparing, concatenating, ...; it holds JSON text, so the meaning would change), `str(exc)`, and any use of `request`.
+- **Measured**: **all 32 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_httpexc` (8 requests) and `api_httpexc2` (4 requests), compared with the real FastAPI 0.166.0 output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests added). RMojo itself is unchanged.
+- Next: `yield` dependencies.

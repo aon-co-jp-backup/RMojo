@@ -677,15 +677,15 @@ def customer(who: String) raises -> String:
 
 
 def x_shop_error(exc__msg: String) raises -> String:
-    return String("409 ") + String("{") + String("\"error\":") + _js(String("shop")) + String(",") + String("\"message\":") + _js(exc__msg) + String("}")
+    return String(409) + String(" ") + String("{") + String("\"error\":") + _js(String("shop")) + String(",") + String("\"message\":") + _js(exc__msg) + String("}")
 
 
 def x_out_of_stock(exc__msg: String) raises -> String:
-    return String("418 ") + String("{") + String("\"message\":") + _js((String("Oops! ") + exc__msg + String(" is sold out"))) + String(",") + String("\"retry\":") + _jb(True) + String("}")
+    return String(418) + String(" ") + String("{") + String("\"message\":") + _js((String("Oops! ") + exc__msg + String(" is sold out"))) + String(",") + String("\"retry\":") + _jb(True) + String("}")
 
 
 def x_banned(exc__msg: String) raises -> String:
-    return String("403 ") + String("{") + String("\"banned\":") + _js(exc__msg) + String(",") + String("\"len\":") + String(_ulen(exc__msg)) + String("}")
+    return String(403) + String(" ") + String("{") + String("\"banned\":") + _js(exc__msg) + String(",") + String("\"len\":") + String(_ulen(exc__msg)) + String("}")
 
 
 def _route_err(m: String) raises -> String:
