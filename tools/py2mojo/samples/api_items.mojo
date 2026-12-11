@@ -143,6 +143,30 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _joinc(xs: List[String]) -> String:
+    var out = String("")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += xs[i]
+    return out
+
+
+def _xpart(s: String, i: Int) -> String:
+    """Part i of a text split on chr(31) (message and field values of a custom exception)."""
+    var k = 0
+    var start = 0
+    var sep = chr(31)
+    while True:
+        var e = _find(s, sep, start)
+        if k == i:
+            return _slice(s, start, e if e >= 0 else s.byte_length())
+        if e < 0:
+            return String("")
+        start = e + 1
+        k += 1
+
+
 def _hfind(hs: String, name: String) -> Int:
     """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
     var start = 0
@@ -706,34 +730,44 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 2 and segs[0] == "items":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_item_id = _pct(segs[1], False)
             var n_item_id = _lax_text(a_item_id, True)
             if n_item_id == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"path\",\"item_id\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_item_id) + String("}"))
             var a_q = (_qget(qs, "q") if _qhas(qs, "q") else String("none"))
             var a_qty = (_qget(qs, "qty") if _qhas(qs, "qty") else String("1"))
             var n_qty = _lax_text(a_qty, True)
             if n_qty == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"qty\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_qty) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_read_item(atol(n_item_id), a_q, atol(n_qty))
     if len(segs) == 3 and segs[0] == "users" and segs[2] == "tags":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_name = _pct(segs[1], False)
-            if not _qhas(qs, "n"):
-                return String("422")
-            var a_n = _qget(qs, "n")
+            var a_n = (_qget(qs, "n") if _qhas(qs, "n") else String(""))
+            var h_n = _qhas(qs, "n")
+            if not h_n:
+                errs.append(String("{\"type\":\"missing\",\"loc\":[\"query\",\"n\"],\"msg\":\"Field required\",\"input\":") + String("null") + String("}"))
             var n_n = _lax_text(a_n, True)
-            if n_n == "!bad":
-                return String("422")
+            if h_n and n_n == "!bad":
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"n\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_n) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_tags(a_name, atol(n_n))
     if len(segs) == 2 and segs[0] == "items":
         path_matched = True
         if method == "DELETE":
+            var errs = List[String]()
             var a_item_id = _pct(segs[1], False)
             var n_item_id = _lax_text(a_item_id, True)
             if n_item_id == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"path\",\"item_id\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_item_id) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_delete_item(atol(n_item_id))
     if len(segs) == 1 and segs[0] == "count":
         path_matched = True

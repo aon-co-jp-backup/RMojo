@@ -1,14 +1,14 @@
 open conn:main
 audit start anon
 handler conn:main anon 1
-audit end anon
+audit end anon [ANON] 41
 close conn:main
 committed conn:main
 GET /rows 200 {"conn":"conn:main","who":"anon","n":1,"page":1}
 open conn:logs
 audit start amy
 handler conn:logs amy 2
-audit end amy
+audit end amy [AMY] 31
 close conn:logs
 committed conn:logs
 GET /rows?name=logs&user=amy&n=2 200 {"conn":"conn:logs","who":"amy","n":2,"page":1}
@@ -24,11 +24,11 @@ GET /rows?n=9 429 {"detail":"too many"}
 open conn:main
 audit start anon
 close conn:main
-GET /rows?page=x 422
+GET /rows?page=x 422 {"detail":[{"type":"int_parsing","loc":["query","page"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"x"}]}
 open conn:main
 audit start anon
 close conn:main
-GET /rows?n=x 422
+GET /rows?n=x 422 {"detail":[{"type":"int_parsing","loc":["query","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"x"}]}
 open conn:x
 close conn:x
 committed conn:x

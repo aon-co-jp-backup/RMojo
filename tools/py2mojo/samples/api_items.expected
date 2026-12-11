@@ -2,10 +2,10 @@ GET / 200 {"message":"hello","ok":true}
 GET /items/3 200 {"item_id":3,"q":"none","total":350}
 GET /items/7?q=abc&qty=3 200 {"item_id":7,"q":"abc","total":2250}
 GET /items/500 404 {"detail":"item not found"}
-GET /items/abc 422
-GET /items/5?qty=x 422
+GET /items/abc 422 {"detail":[{"type":"int_parsing","loc":["path","item_id"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"abc"}]}
+GET /items/5?qty=x 422 {"detail":[{"type":"int_parsing","loc":["query","qty"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"x"}]}
 GET /users/amy/tags?n=3 200 {"user":"amy","tags":["amy-0","amy-1","amy-2"],"count":3}
-GET /users/amy/tags 422
+GET /users/amy/tags 422 {"detail":[{"type":"missing","loc":["query","n"],"msg":"Field required","input":null}]}
 DELETE /items/9 200 {"deleted":9}
 POST /items/9 405 {"detail":"Method Not Allowed"}
 GET /nothing/here 404 {"detail":"Not Found"}

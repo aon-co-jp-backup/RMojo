@@ -17,8 +17,10 @@ def db(name: str = "main") -> Iterator[str]:
 
 def audit(user: str = "anon") -> Iterator[str]:
     print("audit start", user)
+    started = len(user) * 10
+    tag = "[" + user.upper() + "]"
     yield user
-    print("audit end", user)
+    print("audit end", user, tag, started + 1)
 
 
 def quota(n: int = 1) -> int:

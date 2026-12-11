@@ -152,6 +152,30 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _joinc(xs: List[String]) -> String:
+    var out = String("")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += xs[i]
+    return out
+
+
+def _xpart(s: String, i: Int) -> String:
+    """Part i of a text split on chr(31) (message and field values of a custom exception)."""
+    var k = 0
+    var start = 0
+    var sep = chr(31)
+    while True:
+        var e = _find(s, sep, start)
+        if k == i:
+            return _slice(s, start, e if e >= 0 else s.byte_length())
+        if e < 0:
+            return String("")
+        start = e + 1
+        k += 1
+
+
 def _hfind(hs: String, name: String) -> Int:
     """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
     var start = 0
@@ -701,46 +725,59 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 2 and segs[0] == "scale":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_factor = _pct(segs[1], False)
             var n_factor = _lax_text(a_factor, False)
             if n_factor == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"float_parsing\",\"loc\":[\"path\",\"factor\"],\"msg\":\"Input should be a valid number, unable to parse string as a number\",\"input\":") + _js(a_factor) + String("}"))
             var a_x = (_qget(qs, "x") if _qhas(qs, "x") else String("2"))
             var n_x = _lax_text(a_x, True)
             if n_x == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"x\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_x) + String("}"))
             var a_neg = (_qget(qs, "neg") if _qhas(qs, "neg") else String("false"))
             var n_neg = _lax_btext(a_neg)
             if n_neg == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"neg\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":") + _js(a_neg) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_scale(atof(n_factor), atol(n_x), n_neg == "1")
     if len(segs) == 1 and segs[0] == "flag":
         path_matched = True
         if method == "GET":
-            if not _qhas(qs, "on"):
-                return String("422")
-            var a_on = _qget(qs, "on")
+            var errs = List[String]()
+            var a_on = (_qget(qs, "on") if _qhas(qs, "on") else String(""))
+            var h_on = _qhas(qs, "on")
+            if not h_on:
+                errs.append(String("{\"type\":\"missing\",\"loc\":[\"query\",\"on\"],\"msg\":\"Field required\",\"input\":") + String("null") + String("}"))
             var n_on = _lax_btext(a_on)
-            if n_on == "!bad":
-                return String("422")
+            if h_on and n_on == "!bad":
+                errs.append(String("{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"on\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":") + _js(a_on) + String("}"))
             var a_name = (_qget(qs, "name") if _qhas(qs, "name") else String("anon"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_flag(n_on == "1", a_name)
     if len(segs) == 2 and segs[0] == "hello":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_who = _pct(segs[1], False)
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_hello(a_who)
     if len(segs) == 2 and segs[0] == "page":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_n = _pct(segs[1], False)
             var n_n = _lax_text(a_n, True)
             if n_n == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"path\",\"n\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_n) + String("}"))
             var a_size = (_qget(qs, "size") if _qhas(qs, "size") else String("0.5"))
             var n_size = _lax_text(a_size, False)
             if n_size == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"float_parsing\",\"loc\":[\"query\",\"size\"],\"msg\":\"Input should be a valid number, unable to parse string as a number\",\"input\":") + _js(a_size) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_page(atol(n_n), atof(n_size))
     if path_matched:
         return String("405 {\"detail\":\"Method Not Allowed\"}")

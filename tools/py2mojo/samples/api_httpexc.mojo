@@ -143,6 +143,30 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _joinc(xs: List[String]) -> String:
+    var out = String("")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += xs[i]
+    return out
+
+
+def _xpart(s: String, i: Int) -> String:
+    """Part i of a text split on chr(31) (message and field values of a custom exception)."""
+    var k = 0
+    var start = 0
+    var sep = chr(31)
+    while True:
+        var e = _find(s, sep, start)
+        if k == i:
+            return _slice(s, start, e if e >= 0 else s.byte_length())
+        if e < 0:
+            return String("")
+        start = e + 1
+        k += 1
+
+
 def _hfind(hs: String, name: String) -> Int:
     """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
     var start = 0
@@ -697,21 +721,22 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 2 and segs[0] == "items":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_n = _pct(segs[1], False)
             var n_n = _lax_text(a_n, True)
             if n_n == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"path\",\"n\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_n) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_item(atol(n_n))
     if len(segs) == 1 and segs[0] == "me":
         path_matched = True
         if method == "GET":
-            var bad = False
+            var errs = List[String]()
             var ok_token = True
             var a_token_t = (_qget(qs, "t") if _qhas(qs, "t") else String(""))
             var dv_token = String("")
-            if not ok_token:
-                bad = True
-            else:
+            if ok_token:
                 try:
                     dv_token = token(a_token_t)
                 except _e:
@@ -719,8 +744,8 @@ def handle(method: String, target: String, body: String) raises -> String:
                     if _slice(m, 0, 6) == "!http ":
                         return _slice(m, 6, m.byte_length())
                     raise Error(m)
-            if bad:
-                return String("422")
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_me(dv_token)
     if path_matched:
         return x_http_error(405, String("\"Method Not Allowed\""))

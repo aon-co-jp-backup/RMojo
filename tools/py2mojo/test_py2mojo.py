@@ -188,7 +188,7 @@ class Refuses(unittest.TestCase):
         ok = head + "def d(n: int = 1) -> Iterator[int]:\n    yield n\n" + route
         self.assertIn("return n", fastapi2mojo.convert(ok))
         self.assertIn("d__finally(", fastapi2mojo.convert(head + "def d(n: int = 1) -> Iterator[int]:\n    try:\n        yield n\n    finally:\n        print(n)\n" + route))
-        for dep in ("def d(n: int = 1) -> Iterator[int]:\n    k = n\n    yield n\n    print(k)\n",     # cleanup uses another local
+        for dep in ("def d(n: int = 1) -> Iterator[int]:\n    k = [n]\n    yield n\n    print(len(k))\n",     # cleanup uses another local
                     "def d(n: int = 1) -> Iterator[int]:\n    try:\n        yield n\n    except Exception:\n        print(1)\n",
                     "def d(n: int = 1) -> Iterator[int]:\n    yield n\n    raise ValueError('x')\n",
                     "def d(n: int = 1) -> int:\n    yield n\n",                                     # not an iterator type

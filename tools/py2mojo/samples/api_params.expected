@@ -5,11 +5,11 @@ GET /scale/2?x=3 200 {"factor":2.0,"x":3,"value":6.0}
 GET /scale/0.1?x=3&neg=true 200 {"factor":0.1,"x":3,"value":-0.30000000000000004}
 GET /scale/1e3?neg=yes 200 {"factor":1000.0,"x":2,"value":-2000.0}
 GET /scale/-0.0 200 {"factor":-0.0,"x":2,"value":-0.0}
-GET /scale/abc 422
+GET /scale/abc 422 {"detail":[{"type":"float_parsing","loc":["path","factor"],"msg":"Input should be a valid number, unable to parse string as a number","input":"abc"}]}
 GET /scale/1.5?x=2.0 200 {"factor":1.5,"x":2,"value":3.0}
-GET /scale/1.5?x=2.5 422
+GET /scale/1.5?x=2.5 422 {"detail":[{"type":"int_parsing","loc":["query","x"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"2.5"}]}
 GET /scale/1_0.5?x=1_0 200 {"factor":10.5,"x":10,"value":105.0}
-GET /scale/1.5?neg=maybe 422
+GET /scale/1.5?neg=maybe 422 {"detail":[{"type":"bool_parsing","loc":["query","neg"],"msg":"Input should be a valid boolean, unable to interpret input","input":"maybe"}]}
 GET /scale/1.5?x=4&x=5 200 {"factor":1.5,"x":5,"value":7.5}
 GET /flag?on=1 200 {"on":true,"name":"anon"}
 GET /flag?on=1&name=caf%C3%A9+%E6%97%A5%E6%9C%AC 200 {"on":true,"name":"café 日本"}
@@ -24,16 +24,16 @@ GET /scale/2%2E5?x=%203%20 200 {"factor":2.5,"x":3,"value":7.5}
 GET /flag?on=off&name=bob 200 {"on":false,"name":"bob"}
 GET /flag?on=True 200 {"on":true,"name":"anon"}
 GET /flag?on=Y 200 {"on":true,"name":"anon"}
-GET /flag?on=2 422
-GET /flag?on= 422
-GET /flag 422
+GET /flag?on=2 422 {"detail":[{"type":"bool_parsing","loc":["query","on"],"msg":"Input should be a valid boolean, unable to interpret input","input":"2"}]}
+GET /flag?on= 422 {"detail":[{"type":"bool_parsing","loc":["query","on"],"msg":"Input should be a valid boolean, unable to interpret input","input":""}]}
+GET /flag 422 {"detail":[{"type":"missing","loc":["query","on"],"msg":"Field required","input":null}]}
 GET /page/7 200 {"n":7,"size":0.5}
 GET /page/7?size=3 200 {"n":7,"size":3.0}
 GET /page/7.0 200 {"n":7,"size":0.5}
 GET /page/007 200 {"n":7,"size":0.5}
 GET /page/+7 200 {"n":7,"size":0.5}
 GET /page/7?size=%2B1.5 200 {"n":7,"size":1.5}
-GET /page/+7.5 422
+GET /page/+7.5 422 {"detail":[{"type":"int_parsing","loc":["path","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"+7.5"}]}
 GET /scale/+.5 200 {"factor":0.5,"x":2,"value":1.0}
 GET /page/7?size=1. 200 {"n":7,"size":1.0}
 GET /page/7?size=.5 200 {"n":7,"size":0.5}

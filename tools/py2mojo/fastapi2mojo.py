@@ -24,12 +24,13 @@ Handler bodies use the same subset as py2mojo.py.
     python fastapi2mojo.py <app.py> [out.mojo]
 """
 import ast
+import copy
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from py2mojo import Conv, Unsupported, ann_type, q, SCALAR, mojo_type, HELPERS as PY_HELPERS  # noqa: E402
+from py2mojo import Conv, Unsupported, ann_type, q, SCALAR, mojo_type, is_super_call, HELPERS as PY_HELPERS  # noqa: E402
 
 METHODS = {"get", "post", "put", "delete", "patch"}
 
@@ -176,6 +177,30 @@ def _pct(s: String, plus: Bool) raises -> String:
         out += chr(cp)
         k += n + 1
     return out
+
+
+def _joinc(xs: List[String]) -> String:
+    var out = String("")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += xs[i]
+    return out
+
+
+def _xpart(s: String, i: Int) -> String:
+    """Part i of a text split on chr(31) (message and field values of a custom exception)."""
+    var k = 0
+    var start = 0
+    var sep = chr(31)
+    while True:
+        var e = _find(s, sep, start)
+        if k == i:
+            return _slice(s, start, e if e >= 0 else s.byte_length())
+        if e < 0:
+            return String("")
+        start = e + 1
+        k += 1
 
 
 def _hfind(hs: String, name: String) -> Int:
@@ -784,6 +809,41 @@ class RouteConv(Conv):
         if isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) and isinstance(s.exc.func, ast.Name) \
                 and s.exc.func.id in excs:
             e = s.exc
+            info = getattr(self, "excfields", {}).get(e.func.id)
+            if info:
+                # bind the arguments to the __init__ parameters, then build the message and the field values
+                names = [x for x, _t in info["params"]]
+                given = dict(zip(names, e.args))
+                for k in e.keywords:
+                    if k.arg not in names or k.arg in given:
+                        raise Unsupported("raise %s: argument %s" % (e.func.id, k.arg))
+                    given[k.arg] = k.value
+                if len(e.args) > len(names) or set(given) != set(names):
+                    raise Unsupported("raise %s: every __init__ parameter must be given" % e.func.id)
+                env2 = dict(env)
+                ren = {}
+                ptype = dict(info["params"])
+                order = names[:len(e.args)] + [k.arg for k in e.keywords]  # Python evaluates in source order
+                for x in order:
+                    t = ptype[x]
+                    v, tv = self.expr(given[x], env)
+                    if tv != t:
+                        raise Unsupported("raise %s: %s must be %s" % (e.func.id, x, t))
+                    self.xn = getattr(self, "xn", 0) + 1
+                    tmp = "_xa%d" % self.xn
+                    self.emit(ind, "var %s = %s" % (tmp, v))
+                    env2[tmp] = t
+                    ren[x] = tmp
+
+                class Ren(ast.NodeTransformer):
+                    def visit_Name(self, n):
+                        return ast.Name(id=ren[n.id], ctx=ast.Load()) if n.id in ren else n
+                m, tm = self.expr(Ren().visit(copy.deepcopy(info["msg"])), env2)
+                if tm != "str":
+                    raise Unsupported("exception %s: super().__init__ message must be a str" % e.func.id)
+                parts = [m] + ["String(%s)" % ren[pn] for _f, pn, _t in info["fields"]]
+                self.emit(ind, 'raise Error(String("!exc %s ") + %s)' % (e.func.id, " + String(chr(31)) + ".join(parts)))
+                return
             if e.keywords or len(e.args) > 1:
                 raise Unsupported("raise %s with several arguments" % e.func.id)
             m = 'String("")'
@@ -845,6 +905,54 @@ def source_of(d, t, where):
 CLEANUP_NAMES = {"print", "str", "len", "int", "float", "abs", "min", "max", "round", "True", "False", "None"}
 
 
+LOC_ORDER = {"path": 0, "query": 1, "header": 2, "cookie": 3}
+ERR = {"int": ("int_parsing", "Input should be a valid integer, unable to parse string as an integer"),
+       "float": ("float_parsing", "Input should be a valid number, unable to parse string as a number"),
+       "bool": ("bool_parsing", "Input should be a valid boolean, unable to interpret input")}
+
+
+def err_json(kind, key, typ, msg, inp):
+    """Mojo expression of one FastAPI/pydantic error object (`inp`: Mojo text of the input, None for null)."""
+    head = '{"type":"%s","loc":["%s","%s"],"msg":"%s","input":' % (typ, kind, key, msg)
+    return "String(%s) + %s + String(\"}\")" % (q(head), "_js(%s)" % inp if inp else 'String("null")')
+
+
+def scalar_arg_err(conv, name, var, t, kind, d, segs, extra):
+    """Errors mode: like scalar_arg, but every validation error is appended to `errs` as FastAPI's JSON object."""
+    has, get, src_s, key = {"query": ("_qhas", "_qget", "qs", name),
+                            "header": ("_hhas", "_hget", "headers", name.replace("_", "-").lower()),
+                            "cookie": ("_chas", "_cget", "headers", name)}.get(kind, (None, None, None, None))
+    req = kind != "path" and d is None
+    if kind == "path":
+        key = name
+        src = "_pct(segs[%d], False)" % segs.index("{%s}" % name)
+    elif d is None:
+        src = "(%s(%s, %s) if %s(%s, %s) else String(\"\"))" % (get, src_s, q(key), has, src_s, q(key))
+    else:
+        dv = {"int": str, "float": repr, "bool": lambda v: "true" if v else "false"}.get(t, lambda v: v)(d.value)
+        src = "(%s(%s, %s) if %s(%s, %s) else String(%s))" % (get, src_s, q(key), has, src_s, q(key), q(dv))
+    conv.emit(3, "var a_%s = %s" % (var, src))
+    if req:
+        conv.emit(3, "var h_%s = %s(%s, %s)" % (var, has, src_s, q(key)))
+        conv.emit(3, "if not h_%s:" % var)
+        conv.emit(4, "errs.append(%s)" % err_json(kind, key, "missing", "Field required", None))
+        if extra:
+            conv.emit(4, extra)
+    if t not in ERR:
+        return "a_%s" % var
+    if t == "bool":
+        conv.emit(3, "var n_%s = _lax_btext(a_%s)" % (var, var))
+    else:
+        conv.emit(3, "var n_%s = _lax_text(a_%s, %s)" % (var, var, "True" if t == "int" else "False"))
+    conv.emit(3, "if %sn_%s == \"!bad\":" % ("h_%s and " % var if req else "", var))
+    conv.emit(4, "errs.append(%s)" % err_json(kind, key, ERR[t][0], ERR[t][1], "a_%s" % var))
+    if extra:
+        conv.emit(4, extra)
+    if t == "bool":
+        return "n_%s == \"1\"" % var
+    return "%s(n_%s)" % ("atol" if t == "int" else "atof", var)
+
+
 def scalar_arg(conv, name, var, t, kind, d, segs, fail):
     """Emit the parsing of one path/query parameter; on a validation error run `fail`. Returns the argument text."""
     # where the value comes from: query string, request headers (FastAPI: `x_token` -> `x-token`, any case) or cookies
@@ -888,7 +996,8 @@ def route_of(fn):
 def convert(src):
     tree = ast.parse(src)
     funcs, routes, plain, requests, models = {}, [], [], None, {}
-    excs, exc_handlers, http_handlers, http_alias, rve_handler = {}, {}, {}, None, None  # exception class -> parent (None: Exception); class -> handler FunctionDef
+    excs, exc_handlers, http_handlers, http_alias, rve_handler = {}, {}, {}, None, None
+    excfields = {}  # exception class -> {"params", "msg" (AST), "fields": [(field, param, type)]}  # exception class -> parent (None: Exception); class -> handler FunctionDef
     for s in tree.body:
         if isinstance(s, (ast.Import, ast.ImportFrom)):
             mod = s.module if isinstance(s, ast.ImportFrom) else None
@@ -919,10 +1028,33 @@ def convert(src):
                 continue
         if isinstance(s, ast.ClassDef) and len(s.bases) == 1 and isinstance(s.bases[0], ast.Name) \
                 and (s.bases[0].id == "Exception" or s.bases[0].id in excs) and not s.decorator_list and not s.keywords:
-            # a custom exception: only a docstring / pass (str(exc) is then the message, as in Python)
-            if not all(isinstance(b, ast.Pass) or (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))
-                       for b in s.body):
-                raise Unsupported("exception class %s with a body (only pass/docstring)" % s.name)
+            # a custom exception: a docstring / pass, and optionally an __init__ that calls super().__init__(message)
+            # and keeps some parameters as fields (str(exc) is the message, as in Python)
+            if s.bases[0].id in excfields:
+                raise Unsupported("exception %s derives from %s, which has fields" % (s.name, s.bases[0].id))
+            for b in s.body:
+                if isinstance(b, ast.Pass) or (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant)):
+                    continue
+                if not (isinstance(b, ast.FunctionDef) and b.name == "__init__" and not b.decorator_list):
+                    raise Unsupported("exception class %s: only pass/docstring/__init__" % s.name)
+                a_ = b.args
+                if a_.vararg or a_.kwarg or a_.kwonlyargs or a_.defaults or not a_.args or a_.args[0].arg != "self":
+                    raise Unsupported("exception %s.__init__ shape (self, plain annotated parameters)" % s.name)
+                ps_ = [(x.arg, ann_type(x.annotation) if x.annotation is not None else None) for x in a_.args[1:]]
+                if any(t not in ("int", "float", "str", "bool") for _x, t in ps_):
+                    raise Unsupported("exception %s.__init__ parameters: int/float/str/bool" % s.name)
+                st0 = b.body[0] if b.body else None
+                if not (isinstance(st0, ast.Expr) and isinstance(st0.value, ast.Call) and is_super_call(st0.value, "__init__")
+                        and len(st0.value.args) == 1 and not st0.value.keywords):
+                    raise Unsupported("exception %s.__init__ must start with super().__init__(message)" % s.name)
+                flds = []
+                for st in b.body[1:]:
+                    if not (isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Attribute)
+                            and isinstance(st.targets[0].value, ast.Name) and st.targets[0].value.id == "self"
+                            and isinstance(st.value, ast.Name) and st.value.id in [x for x, _t in ps_]):
+                        raise Unsupported("exception %s.__init__: only `self.field = parameter` after super()" % s.name)
+                    flds.append((st.targets[0].attr, st.value.id, dict(ps_)[st.value.id]))
+                excfields[s.name] = {"params": ps_, "msg": st0.value.args[0], "fields": flds}
             excs[s.name] = None if s.bases[0].id == "Exception" else s.bases[0].id
             continue
         if isinstance(s, ast.ClassDef) and [ast.unparse(b) for b in s.bases] == ["BaseModel"] and not s.decorator_list:
@@ -1002,6 +1134,7 @@ def convert(src):
         raise Unsupported("Depends on an unknown function %s" % sorted(dep_names - set(deps)))
     plain = [s for s in plain if s.name not in deps]
     dep_params = {}
+    captured = {}  # dependency -> locals its cleanup uses
     cleanups = {}  # dependency -> {"finally"/"after": (FunctionDef, yielded name or None)}
     uses_headers = any(source_of(d, ann_type(a.annotation) if a.annotation is not None else None, a.arg)[0]
                        for _r, fn in routes
@@ -1045,6 +1178,18 @@ def convert(src):
             if fin or after:
                 pnames_ = [x.arg for x in s.args.args]
                 yname = ynode.id if isinstance(ynode, ast.Name) and ynode.id not in pnames_ else None
+                # locals set before the yield (plain `x = ...` at the top level) may be used by the cleanup: the
+                # dependency hands their values out through `mut` parameters
+                pre_locals = []
+                for st in s.body[:-1]:
+                    tg = st.targets[0] if isinstance(st, ast.Assign) and len(st.targets) == 1 else (
+                        st.target if isinstance(st, ast.AnnAssign) else None)
+                    if isinstance(tg, ast.Name) and tg.id not in pnames_ and tg.id != yname and tg.id not in pre_locals:
+                        pre_locals.append(tg.id)
+                used = {n.id for b in fin + after for n in ast.walk(b) if isinstance(n, ast.Name)
+                        and isinstance(n.ctx, ast.Load)}
+                capt = [x for x in pre_locals if x in used]
+                captured[s.name] = capt
                 for part, nm in ((fin, "finally"), (after, "after")):
                     if not part:
                         continue
@@ -1055,10 +1200,12 @@ def convert(src):
                                 raise Unsupported("cleanup of %s: no raise/return/try" % s.name)
                             if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in pnames_ \
                                     and n.id != yname and n.id not in stored and n.id not in CLEANUP_NAMES \
+                                    and n.id not in capt \
                                     and n.id not in [p_.name for p_ in plain]:
                                 raise Unsupported("cleanup of %s uses %s (only its parameters and the yielded name)"
                                                   % (s.name, n.id))
-                    cargs = list(s.args.args) + ([ast.arg(arg=yname, annotation=s.returns)] if yname else [])
+                    cargs = list(s.args.args) + ([ast.arg(arg=yname, annotation=s.returns)] if yname else []) \
+                        + [ast.arg(arg=x, annotation=None) for x in capt]
                     fd = ast.FunctionDef(name="%s__%s" % (s.name, nm), args=ast.arguments(
                         posonlyargs=[], args=cargs, vararg=None, kwonlyargs=[], kw_defaults=[], kwarg=None, defaults=[]),
                         body=part, decorator_list=[], returns=None, type_params=[])
@@ -1099,19 +1246,53 @@ def convert(src):
     conv.emit(0, "")
     from py2mojo import emit_function
     conv.excs = excs
+    conv.excfields = excfields
     conv.has_deps = bool(deps)
     fa_h = http_handlers.get("HTTPException") or http_handlers.get(http_alias)
     conv.http_h = fa_h.name if fa_h else None
     for s in plain:
         emit_function(conv, s)
+    # without body models every 422 is a parameter error, which is reproduced in full (FastAPI's "detail" list)
+    errmode = not models
     conv.in_dep = True
+    cap_types = {}
     for s in deps.values():
         s.args.defaults = []  # the router passes every value
-        emit_function(conv, s)
+        capt = captured.get(s.name) or []
+        if not capt:
+            emit_function(conv, s)
+            continue
+        # emit, read the locals' types from the body's environment, then add `mut cl_x` outputs
+        start = len(conv.lines)
+        orig = conv.body
+        seen = {}
+
+        def cap_body(body, env, ind, _orig=orig, _seen=seen):
+            if "env" not in _seen:
+                _seen["env"] = env
+            return _orig(body, env, ind)
+        conv.body = cap_body
+        try:
+            emit_function(conv, s)
+        finally:
+            del conv.body
+        env = seen["env"]
+        cap_types[s.name] = []
+        for x in capt:
+            if env.get(x) not in ("int", "float", "str", "bool"):
+                raise Unsupported("cleanup of %s uses %s of type %s (int/float/bool/str only)" % (s.name, x, env.get(x)))
+            cap_types[s.name].append(env[x])
+        # one list of texts (RMojo shares lists like Mojo's `mut`, but not `mut` scalars); read back by type
+        extra = "mut cl_out: List[String]"
+        hdr = conv.lines[start]
+        k_ = hdr.index(") raises")
+        conv.lines[start] = hdr[:k_] + (", " if hdr[k_ - 1] != "(" else "") + extra + hdr[k_:]
+        last = max(i for i in range(start, len(conv.lines)) if conv.lines[i].startswith("    return "))
+        conv.lines[last:last] = ["    cl_out.append(String(%s))" % x for x in capt]
     conv.in_dep = False
     for dn, parts in cleanups.items():
         for nm, (fd, yname) in parts.items():
-            funcs[fd.name] = (funcs[dn][0] + ([funcs[dn][1]] if yname else []), None)
+            funcs[fd.name] = (funcs[dn][0] + ([funcs[dn][1]] if yname else []) + cap_types.get(dn, []), None)
             emit_function(conv, fd)
     conv.raise_http = bool(cleanups)
     raise_errs = bool(excs) or bool(cleanups)
@@ -1161,15 +1342,32 @@ def convert(src):
                 or ast.unparse(a.args[0].annotation or ast.Constant(None)) != "Request" \
                 or ast.unparse(a.args[1].annotation or ast.Constant(None)) != "RequestValidationError":
             raise Unsupported("exception handler %s must be (request: Request, exc: RequestValidationError)" % h.name)
-        # the validation details (exc.errors()) are not reproduced, so the handler may not look at exc or request
-        if any(isinstance(n, ast.Name) and n.id in (a.args[0].arg, a.args[1].arg) for b in h.body for n in ast.walk(b)):
-            raise Unsupported("RequestValidationError handler %s may not use request/exc (errors() is not reproduced)"
+        # exc.errors() may be used as a value of the response's content dict (parameter errors only: see errmode)
+        ex = a.args[1].arg
+        allowed = set()
+        for r in ast.walk(h):
+            if isinstance(r, ast.Return) and isinstance(r.value, ast.Call):
+                for k in r.value.keywords:
+                    if k.arg == "content" and isinstance(k.value, ast.Dict):
+                        allowed |= {id(v) for v in k.value.values}
+
+        class Errs(ast.NodeTransformer):
+            def visit_Call(self, n):
+                if id(n) in allowed and isinstance(n.func, ast.Attribute) and n.func.attr == "errors" and not n.args \
+                        and not n.keywords and isinstance(n.func.value, ast.Name) and n.func.value.id == ex:
+                    return ast.Name(id="exc__errors", ctx=ast.Load())
+                return self.generic_visit(n)
+        body = [Errs().visit(b) for b in h.body]
+        if any(isinstance(n, ast.Name) and n.id in (a.args[0].arg, ex) for b in body for n in ast.walk(b)):
+            raise Unsupported("RequestValidationError handler %s: only exc.errors() as a content value may be used"
                               % h.name)
-        conv.emit(0, "def x_%s() raises -> String:" % h.name)
+        if not errmode and any(isinstance(n, ast.Name) and n.id == "exc__errors" for b in body for n in ast.walk(b)):
+            raise Unsupported("exc.errors() in an app with body models (body errors are not reproduced)")
+        conv.emit(0, "def x_%s(%s) raises -> String:" % (h.name, "exc__errors: String" if errmode else ""))
         conv.in_exc_handler = True
         conv.ret = "str"
-        conv.params = set()
-        conv.body(h.body, {}, 1)
+        conv.params = {"exc__errors"}
+        conv.body(body, {"exc__errors": "rawjson"}, 1)
         conv.in_exc_handler = False
         conv.emit(0, "")
         conv.emit(0, "")
@@ -1194,16 +1392,34 @@ def convert(src):
                     n.value = ast.Name(id="exc__msg", ctx=ast.Load())
                     return n
                 return self.generic_visit(n)
-        body = [Msg().visit(b) for b in h.body]
+        flds = {f: (i + 1, t) for i, (f, _p, t) in enumerate(excfields.get(cname, {}).get("fields", []))}
+
+        class Fld(ast.NodeTransformer):
+            def visit_Attribute(self, n):
+                if isinstance(n.value, ast.Name) and n.value.id == ex and n.attr in flds:
+                    return ast.Name(id="exc__" + n.attr, ctx=ast.Load())
+                return self.generic_visit(n)
+        body = [Fld().visit(Msg().visit(b)) for b in h.body]
         for b in body:
             for n in ast.walk(b):
                 if isinstance(n, ast.Name) and n.id in (rq, ex):
-                    raise Unsupported("exception handler %s uses %s other than str(%s)" % (h.name, n.id, ex))
-        conv.emit(0, "def x_%s(exc__msg: String) raises -> String:" % h.name)
+                    raise Unsupported("exception handler %s uses %s other than str(%s) and its fields" % (h.name, n.id, ex))
+        conv.emit(0, "def x_%s(exc__payload: String) raises -> String:" % h.name)
+        # the payload is the message, then the field values, separated by chr(31)
+        used = {n.id for b in body for n in ast.walk(b) if isinstance(n, ast.Name)}
+        henv = {}
+        if "exc__msg" in used:
+            conv.emit(1, "var exc__msg = _xpart(exc__payload, 0)")
+            henv["exc__msg"] = "str"
+        for f, (i, t) in flds.items():
+            if "exc__" + f in used:
+                conv.emit(1, "var exc__%s = %s" % (f, {"int": "atol(%s)", "float": "atof(%s)", "str": "%s",
+                                                       "bool": "(%s == \"True\")"}[t] % ("_xpart(exc__payload, %d)" % i)))
+                henv["exc__" + f] = t
         conv.in_exc_handler = True
         conv.ret = "str"
-        conv.params = {"exc__msg"}
-        conv.body(body, {"exc__msg": "str"}, 1)
+        conv.params = set(henv)
+        conv.body(body, henv, 1)
         conv.in_exc_handler = False
         conv.emit(0, "")
         conv.emit(0, "")
@@ -1305,25 +1521,41 @@ def convert(src):
         # FastAPI solves dependencies first: each one validates its own parameters and, when they are valid,
         # runs (an HTTPException from it is the response); errors are collected and answered as one 422 later
         done = set()
-        if any(k == "dep" for _n, _t, k, _d in params):
+        L_errs = len(conv.lines)
+        if errmode:
+            conv.emit(3, "var errs = List[String]()")
+        elif any(k == "dep" for _n, _t, k, _d in params):
             conv.emit(3, "var bad = False")
         for name, t, kind, d in params:
             if kind != "dep" or d in done:
                 continue
             done.add(d)
             conv.emit(3, "var ok_%s = True" % d)
-            dargs = [scalar_arg(conv, x, "%s_%s" % (d, x), xt, xk or ("path" if "{%s}" % x in segs else "query"), xd,
-                                segs, "ok_%s = False" % d) for x, xt, xd, xk in dep_params[d]]
+            if errmode:
+                # FastAPI reports a dependency's errors grouped by location: path, query, header, cookie
+                kinds = {x: xk or ("path" if "{%s}" % x in segs else "query") for x, _xt, _xd, xk in dep_params[d]}
+                got = {x: scalar_arg_err(conv, x, "%s_%s" % (d, x), xt, kinds[x], xd, segs, "ok_%s = False" % d)
+                       for x, xt, xd, _xk in sorted(dep_params[d], key=lambda p_: LOC_ORDER[kinds[p_[0]]])}
+                dargs = [got[x] for x, _xt, _xd, _xk in dep_params[d]]
+            else:
+                dargs = [scalar_arg(conv, x, "%s_%s" % (d, x), xt, xk or ("path" if "{%s}" % x in segs else "query"), xd,
+                                    segs, "ok_%s = False" % d) for x, xt, xd, xk in dep_params[d]]
             zero = {"int": "0", "float": "0.0", "str": 'String("")', "bool": "False"}[t]
             conv.emit(3, "var dv_%s = %s" % (d, zero))
+            if captured.get(d):
+                conv.emit(3, "var cl_%s = List[String]()" % d)
             if d in cleanups:
                 conv.emit(3, "var started_%s = False" % d)
                 started.append((d, dargs))
-            conv.emit(3, "if not ok_%s:" % d)
-            conv.emit(4, "bad = True")
-            conv.emit(3, "else:")
+            if errmode:
+                conv.emit(3, "if ok_%s:" % d)
+            else:
+                conv.emit(3, "if not ok_%s:" % d)
+                conv.emit(4, "bad = True")
+                conv.emit(3, "else:")
             conv.emit(4, "try:")
-            conv.emit(5, "dv_%s = %s(%s)" % (d, d, ", ".join(dargs)))
+            capt = captured.get(d) or []
+            conv.emit(5, "dv_%s = %s(%s)" % (d, d, ", ".join(dargs + (["cl_%s" % d] if capt else []))))
             if d in cleanups:
                 conv.emit(5, "started_%s = True" % d)
             conv.emit(4, "except _e:")
@@ -1334,9 +1566,10 @@ def convert(src):
                 conv.emit(5, "if _slice(m, 0, 6) == \"!http \":")
                 conv.emit(6, "return _slice(m, 6, m.byte_length())")
                 conv.emit(5, "raise Error(m)")
-        if done:
+        if done and not errmode:
             conv.emit(3, "if bad:")
             conv.emit(4, "return String(\"422\")")
+        pending = []
         for name, t, kind, d in params:
             if kind == "body":
                 # pydantic (lax mode) as far as these samples need: int accepts a JSON integer or a quoted integer,
@@ -1408,7 +1641,23 @@ def convert(src):
             if kind == "dep":
                 call.append("dv_%s" % d)
                 continue
+            if errmode:
+                pending.append((len(call), name, t, kind, d))
+                call.append(None)
+                continue
             call.append(scalar_arg(conv, name, name, t, kind, d, segs, 'return String("422")'))
+        if errmode:
+            for i_, name, t, kind, d in sorted(pending, key=lambda p_: LOC_ORDER[p_[3]]):
+                call[i_] = scalar_arg_err(conv, name, name, t, kind, d, segs, None)
+            if not pending and not done:
+                del conv.lines[L_errs]
+            else:
+                conv.emit(3, "if len(errs) > 0:")
+                lst = 'String("[") + _joinc(errs) + String("]")'
+                if rve_handler is not None:
+                    conv.emit(4, "return x_%s(%s)" % (rve_handler.name, lst))
+                else:
+                    conv.emit(4, 'return String("422 {\\"detail\\":") + %s + String("}")' % lst)
         if raise_errs:
             conv.emit(3, "try:")
             conv.emit(4, "return %s(%s)" % (hname, ", ".join(call)))
@@ -1432,7 +1681,9 @@ def convert(src):
                 new.append("%svar %s = %s" % (ind_, rv, ex_))
                 for d, dargs in reversed(started):
                     yn = [y for _f, y in cleanups[d].values()][0]
-                    cargs = ", ".join(dargs + (["dv_%s" % d] if yn else []))
+                    back = {"int": "atol(%s)", "float": "atof(%s)", "str": "%s", "bool": "(%s == \"True\")"}
+                    cargs = ", ".join(dargs + (["dv_%s" % d] if yn else []) + [
+                        back[xt] % ("cl_%s[%d]" % (d, i_)) for i_, xt in enumerate(cap_types.get(d, []))])
                     for nm in (("finally", "after") if ok_ else ("finally",)):
                         if nm in cleanups[d]:
                             new.append("%sif started_%s:" % (ind_, d))

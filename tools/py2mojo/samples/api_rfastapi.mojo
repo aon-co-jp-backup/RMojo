@@ -143,6 +143,30 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _joinc(xs: List[String]) -> String:
+    var out = String("")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += xs[i]
+    return out
+
+
+def _xpart(s: String, i: Int) -> String:
+    """Part i of a text split on chr(31) (message and field values of a custom exception)."""
+    var k = 0
+    var start = 0
+    var sep = chr(31)
+    while True:
+        var e = _find(s, sep, start)
+        if k == i:
+            return _slice(s, start, e if e >= 0 else s.byte_length())
+        if e < 0:
+            return String("")
+        start = e + 1
+        k += 1
+
+
 def _hfind(hs: String, name: String) -> Int:
     """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
     var start = 0
@@ -730,28 +754,37 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 2 and segs[0] == "fizz":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_n = _pct(segs[1], False)
             var n_n = _lax_text(a_n, True)
             if n_n == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"path\",\"n\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_n) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_fizz_one(atol(n_n))
     if len(segs) == 1 and segs[0] == "fizz":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_upto = (_qget(qs, "upto") if _qhas(qs, "upto") else String("5"))
             var n_upto = _lax_text(a_upto, True)
             if n_upto == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"upto\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_upto) + String("}"))
             var a_sep = (_qget(qs, "sep") if _qhas(qs, "sep") else String(","))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_fizz_range(atol(n_upto), a_sep)
     if len(segs) == 2 and segs[0] == "echo":
         path_matched = True
         if method == "PUT":
+            var errs = List[String]()
             var a_word = _pct(segs[1], False)
             var a_times = (_qget(qs, "times") if _qhas(qs, "times") else String("2"))
             var n_times = _lax_text(a_times, True)
             if n_times == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"times\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_times) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_echo(a_word, atol(n_times))
     if len(segs) == 1 and segs[0] == "a":
         path_matched = True
@@ -760,10 +793,13 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 2 and segs[0] == "b":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_k = _pct(segs[1], False)
             var n_k = _lax_text(a_k, True)
             if n_k == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"path\",\"k\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_k) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_r_b(atol(n_k))
     if len(segs) == 1 and segs[0] == "c":
         path_matched = True
@@ -772,12 +808,18 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 2 and segs[0] == "d":
         path_matched = True
         if method == "DELETE":
+            var errs = List[String]()
             var a_name = _pct(segs[1], False)
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_r_d(a_name)
     if len(segs) == 1 and segs[0] == "e":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_tag = (_qget(qs, "tag") if _qhas(qs, "tag") else String("none"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_r_e(a_tag)
     if path_matched:
         return String("405 {\"detail\":\"Method Not Allowed\"}")

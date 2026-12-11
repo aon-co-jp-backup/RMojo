@@ -1,10 +1,12 @@
+GET /buy/tea?qty=4 409 {"item":"tea","left":3,"cost":7.5,"message":"only 3 tea left"}
+GET /buy/tea?qty=5 429 {"user":"tea","why":"limit for tea"}
 GET /buy/tea 200 {"name":"tea","price":3,"user":"guest"}
 GET /buy/tea?qty=9 418 {"message":"Oops! tea is sold out","retry":true}
 GET /buy/night 409 {"error":"shop","message":"closed at night"}
 GET /buy/free 400 {"detail":"nothing is free"}
 GET /buy/tea?who=mallory 403 {"banned":"user mallory","len":12}
 GET /buy/tea?who=mallory&qty=x 403 {"banned":"user mallory","len":12}
-GET /buy/tea?qty=x 422
+GET /buy/tea?qty=x 422 {"detail":[{"type":"int_parsing","loc":["query","qty"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"x"}]}
 GET /whoami?who=bob 200 "bob"
 GET /whoami?who=nobody 409 {"error":"shop","message":""}
 GET /whoami?who=mallory 403 {"banned":"user mallory","len":12}

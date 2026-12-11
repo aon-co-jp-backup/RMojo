@@ -20,6 +20,9 @@ spec = importlib.util.spec_from_file_location("app_under_test", path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 client = TestClient(mod.app)
+import pydantic  # noqa: E402
+has_models = any(isinstance(v, type) and issubclass(v, pydantic.BaseModel) and v is not pydantic.BaseModel
+                 for v in vars(mod).values())
 if "rfastapi.accelerate" in src:
     import rfastapi
     sys.stderr.write("rfastapi backend: %s\n" % rfastapi.backend())
@@ -31,7 +34,8 @@ for req in mod.REQUESTS:
         r = client.request(method, target, content=sent.encode("utf-8"), headers=headers)
     else:
         r = client.request(method, target, headers=headers)
-    body = "" if r.status_code == 422 else " " + r.text
+    # 422 bodies (FastAPI's validation details) are compared only for apps without body models
+    body = "" if r.status_code == 422 and has_models else " " + r.text
     shown = "%s %s" % (method, target) + (" " + sent if sent else "") + "".join(" [%s: %s]" % kv for kv in hd.items())
     print("%s %d%s" % (shown, r.status_code, body))
 if "rfastapi.accelerate" in src:

@@ -152,6 +152,30 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _joinc(xs: List[String]) -> String:
+    var out = String("")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += xs[i]
+    return out
+
+
+def _xpart(s: String, i: Int) -> String:
+    """Part i of a text split on chr(31) (message and field values of a custom exception)."""
+    var k = 0
+    var start = 0
+    var sep = chr(31)
+    while True:
+        var e = _find(s, sep, start)
+        if k == i:
+            return _slice(s, start, e if e >= 0 else s.byte_length())
+        if e < 0:
+            return String("")
+        start = e + 1
+        k += 1
+
+
 def _hfind(hs: String, name: String) -> Int:
     """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
     var start = 0
@@ -674,6 +698,15 @@ def _hex4(s: String, at: Int) -> Int:
 
 
 def check_stock(name: String, qty: Int) raises -> Int:
+    if (qty == 4):
+        var _xa1 = name
+        var _xa2 = (qty - 1)
+        var _xa3 = Float64(2.5)
+        raise Error(String("!exc LowStock ") + (String("only ") + String(_xa2) + String(" ") + _xa1 + String(" left")) + String(chr(31)) + String(_xa1) + String(chr(31)) + String(_xa2) + String(chr(31)) + String(_xa3))
+    if (qty == 5):
+        var _xa4 = (qty > 4)
+        var _xa5 = name
+        raise Error(String("!exc Limit ") + (String("limit for ") + _xa5) + String(chr(31)) + String(_xa5) + String(chr(31)) + String(_xa4))
     if (qty > 5):
         raise Error(String("!exc OutOfStock ") + name)
     return (qty * 3)
@@ -685,16 +718,36 @@ def customer(who: String) raises -> String:
     return who
 
 
-def x_shop_error(exc__msg: String) raises -> String:
+def x_shop_error(exc__payload: String) raises -> String:
+    var exc__msg = _xpart(exc__payload, 0)
     return String(409) + String(" ") + String("{") + String("\"error\":") + _js(String("shop")) + String(",") + String("\"message\":") + _js(exc__msg) + String("}")
 
 
-def x_out_of_stock(exc__msg: String) raises -> String:
+def x_out_of_stock(exc__payload: String) raises -> String:
+    var exc__msg = _xpart(exc__payload, 0)
     return String(418) + String(" ") + String("{") + String("\"message\":") + _js((String("Oops! ") + exc__msg + String(" is sold out"))) + String(",") + String("\"retry\":") + _jb(True) + String("}")
 
 
-def x_banned(exc__msg: String) raises -> String:
+def x_banned(exc__payload: String) raises -> String:
+    var exc__msg = _xpart(exc__payload, 0)
     return String(403) + String(" ") + String("{") + String("\"banned\":") + _js(exc__msg) + String(",") + String("\"len\":") + String(_ulen(exc__msg)) + String("}")
+
+
+def x_low_stock(exc__payload: String) raises -> String:
+    var exc__msg = _xpart(exc__payload, 0)
+    var exc__item = _xpart(exc__payload, 1)
+    var exc__left = atol(_xpart(exc__payload, 2))
+    var exc__price = atof(_xpart(exc__payload, 3))
+    return String(409) + String(" ") + String("{") + String("\"item\":") + _js(exc__item) + String(",") + String("\"left\":") + String(exc__left) + String(",") + String("\"cost\":") + String((exc__price * Float64(exc__left))) + String(",") + String("\"message\":") + _js(exc__msg) + String("}")
+
+
+def x_limit(exc__payload: String) raises -> String:
+    var exc__msg = _xpart(exc__payload, 0)
+    var exc__user = _xpart(exc__payload, 1)
+    var exc__over = (_xpart(exc__payload, 2) == "True")
+    if exc__over:
+        return String(429) + String(" ") + String("{") + String("\"user\":") + _js(exc__user) + String(",") + String("\"why\":") + _js((exc__msg)) + String("}")
+    return String(402) + String(" ") + String("{") + String("\"user\":") + _js(exc__user) + String("}")
 
 
 def _route_err(m: String) raises -> String:
@@ -708,6 +761,10 @@ def _route_err(m: String) raises -> String:
         return x_shop_error(_slice(m, 12, m.byte_length()))
     if _slice(m, 0, 12) == "!exc Banned ":
         return x_banned(_slice(m, 12, m.byte_length()))
+    if _slice(m, 0, 14) == "!exc LowStock ":
+        return x_low_stock(_slice(m, 14, m.byte_length()))
+    if _slice(m, 0, 11) == "!exc Limit ":
+        return x_limit(_slice(m, 11, m.byte_length()))
     raise Error(m)
 
 
@@ -734,24 +791,22 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 2 and segs[0] == "buy":
         path_matched = True
         if method == "GET":
-            var bad = False
+            var errs = List[String]()
             var ok_customer = True
             var a_customer_who = (_qget(qs, "who") if _qhas(qs, "who") else String("guest"))
             var dv_customer = String("")
-            if not ok_customer:
-                bad = True
-            else:
+            if ok_customer:
                 try:
                     dv_customer = customer(a_customer_who)
                 except _e:
                     return _route_err(String(_e))
-            if bad:
-                return String("422")
             var a_name = _pct(segs[1], False)
             var a_qty = (_qget(qs, "qty") if _qhas(qs, "qty") else String("1"))
             var n_qty = _lax_text(a_qty, True)
             if n_qty == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"qty\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_qty) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             try:
                 return h_buy(a_name, atol(n_qty), dv_customer)
             except _e:
@@ -759,19 +814,17 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 1 and segs[0] == "whoami":
         path_matched = True
         if method == "GET":
-            var bad = False
+            var errs = List[String]()
             var ok_customer = True
             var a_customer_who = (_qget(qs, "who") if _qhas(qs, "who") else String("guest"))
             var dv_customer = String("")
-            if not ok_customer:
-                bad = True
-            else:
+            if ok_customer:
                 try:
                     dv_customer = customer(a_customer_who)
                 except _e:
                     return _route_err(String(_e))
-            if bad:
-                return String("422")
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             try:
                 return h_whoami(dv_customer)
             except _e:
@@ -782,6 +835,8 @@ def handle(method: String, target: String, body: String) raises -> String:
 
 
 def main() raises:
+    print("GET /buy/tea?qty=4", handle("GET", "/buy/tea?qty=4", ""))
+    print("GET /buy/tea?qty=5", handle("GET", "/buy/tea?qty=5", ""))
     print("GET /buy/tea", handle("GET", "/buy/tea", ""))
     print("GET /buy/tea?qty=9", handle("GET", "/buy/tea?qty=9", ""))
     print("GET /buy/night", handle("GET", "/buy/night", ""))

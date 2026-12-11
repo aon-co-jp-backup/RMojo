@@ -143,6 +143,30 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _joinc(xs: List[String]) -> String:
+    var out = String("")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += xs[i]
+    return out
+
+
+def _xpart(s: String, i: Int) -> String:
+    """Part i of a text split on chr(31) (message and field values of a custom exception)."""
+    var k = 0
+    var start = 0
+    var sep = chr(31)
+    while True:
+        var e = _find(s, sep, start)
+        if k == i:
+            return _slice(s, start, e if e >= 0 else s.byte_length())
+        if e < 0:
+            return String("")
+        start = e + 1
+        k += 1
+
+
 def _hfind(hs: String, name: String) -> Int:
     """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
     var start = 0
@@ -722,13 +746,11 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 1 and segs[0] == "db":
         path_matched = True
         if method == "GET":
-            var bad = False
+            var errs = List[String]()
             var ok_db_name = True
             var a_db_name_tenant = (_qget(qs, "tenant") if _qhas(qs, "tenant") else String("main"))
             var dv_db_name = String("")
-            if not ok_db_name:
-                bad = True
-            else:
+            if ok_db_name:
                 try:
                     dv_db_name = db_name(a_db_name_tenant)
                 except _e:
@@ -740,11 +762,10 @@ def handle(method: String, target: String, body: String) raises -> String:
             var a_retries_n = (_qget(qs, "n") if _qhas(qs, "n") else String("3"))
             var n_retries_n = _lax_text(a_retries_n, True)
             if n_retries_n == "!bad":
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"n\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_retries_n) + String("}"))
                 ok_retries = False
             var dv_retries = 0
-            if not ok_retries:
-                bad = True
-            else:
+            if ok_retries:
                 try:
                     dv_retries = retries(atol(n_retries_n))
                 except _e:
@@ -752,26 +773,26 @@ def handle(method: String, target: String, body: String) raises -> String:
                     if _slice(m, 0, 6) == "!http ":
                         return _slice(m, 6, m.byte_length())
                     raise Error(m)
-            if bad:
-                return String("422")
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_db(dv_db_name, dv_retries)
     if len(segs) == 1 and segs[0] == "items":
         path_matched = True
         if method == "GET":
-            var bad = False
+            var errs = List[String]()
             var ok_page_size = True
             var a_page_size_limit = (_qget(qs, "limit") if _qhas(qs, "limit") else String("10"))
             var n_page_size_limit = _lax_text(a_page_size_limit, True)
             if n_page_size_limit == "!bad":
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_page_size_limit) + String("}"))
                 ok_page_size = False
             var a_page_size_big = (_qget(qs, "big") if _qhas(qs, "big") else String("false"))
             var n_page_size_big = _lax_btext(a_page_size_big)
             if n_page_size_big == "!bad":
+                errs.append(String("{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"big\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":") + _js(a_page_size_big) + String("}"))
                 ok_page_size = False
             var dv_page_size = 0
-            if not ok_page_size:
-                bad = True
-            else:
+            if ok_page_size:
                 try:
                     dv_page_size = page_size(atol(n_page_size_limit), n_page_size_big == "1")
                 except _e:
@@ -779,23 +800,21 @@ def handle(method: String, target: String, body: String) raises -> String:
                     if _slice(m, 0, 6) == "!http ":
                         return _slice(m, 6, m.byte_length())
                     raise Error(m)
-            if bad:
-                return String("422")
             var a_offset = (_qget(qs, "offset") if _qhas(qs, "offset") else String("0"))
             var n_offset = _lax_text(a_offset, True)
             if n_offset == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"offset\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_offset) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_items(dv_page_size, atol(n_offset))
     if len(segs) == 1 and segs[0] == "me":
         path_matched = True
         if method == "GET":
-            var bad = False
+            var errs = List[String]()
             var ok_current_user = True
             var a_current_user_token = (_qget(qs, "token") if _qhas(qs, "token") else String(""))
             var dv_current_user = String("")
-            if not ok_current_user:
-                bad = True
-            else:
+            if ok_current_user:
                 try:
                     dv_current_user = current_user(a_current_user_token)
                 except _e:
@@ -803,19 +822,17 @@ def handle(method: String, target: String, body: String) raises -> String:
                     if _slice(m, 0, 6) == "!http ":
                         return _slice(m, 6, m.byte_length())
                     raise Error(m)
-            if bad:
-                return String("422")
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_me(dv_current_user)
     if len(segs) == 3 and segs[0] == "users" and segs[2] == "report":
         path_matched = True
         if method == "GET":
-            var bad = False
+            var errs = List[String]()
             var ok_current_user = True
             var a_current_user_token = (_qget(qs, "token") if _qhas(qs, "token") else String(""))
             var dv_current_user = String("")
-            if not ok_current_user:
-                bad = True
-            else:
+            if ok_current_user:
                 try:
                     dv_current_user = current_user(a_current_user_token)
                 except _e:
@@ -827,15 +844,15 @@ def handle(method: String, target: String, body: String) raises -> String:
             var a_page_size_limit = (_qget(qs, "limit") if _qhas(qs, "limit") else String("10"))
             var n_page_size_limit = _lax_text(a_page_size_limit, True)
             if n_page_size_limit == "!bad":
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_page_size_limit) + String("}"))
                 ok_page_size = False
             var a_page_size_big = (_qget(qs, "big") if _qhas(qs, "big") else String("false"))
             var n_page_size_big = _lax_btext(a_page_size_big)
             if n_page_size_big == "!bad":
+                errs.append(String("{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"big\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":") + _js(a_page_size_big) + String("}"))
                 ok_page_size = False
             var dv_page_size = 0
-            if not ok_page_size:
-                bad = True
-            else:
+            if ok_page_size:
                 try:
                     dv_page_size = page_size(atol(n_page_size_limit), n_page_size_big == "1")
                 except _e:
@@ -847,11 +864,10 @@ def handle(method: String, target: String, body: String) raises -> String:
             var a_ratio_scale = (_qget(qs, "scale") if _qhas(qs, "scale") else String("1.0"))
             var n_ratio_scale = _lax_text(a_ratio_scale, False)
             if n_ratio_scale == "!bad":
+                errs.append(String("{\"type\":\"float_parsing\",\"loc\":[\"query\",\"scale\"],\"msg\":\"Input should be a valid number, unable to parse string as a number\",\"input\":") + _js(a_ratio_scale) + String("}"))
                 ok_ratio = False
             var dv_ratio = 0.0
-            if not ok_ratio:
-                bad = True
-            else:
+            if ok_ratio:
                 try:
                     dv_ratio = ratio(atof(n_ratio_scale))
                 except _e:
@@ -859,12 +875,12 @@ def handle(method: String, target: String, body: String) raises -> String:
                     if _slice(m, 0, 6) == "!http ":
                         return _slice(m, 6, m.byte_length())
                     raise Error(m)
-            if bad:
-                return String("422")
             var a_uid = _pct(segs[1], False)
             var n_uid = _lax_text(a_uid, True)
             if n_uid == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"path\",\"uid\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_uid) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_report(atol(n_uid), dv_current_user, dv_page_size, dv_ratio)
     if path_matched:
         return String("405 {\"detail\":\"Method Not Allowed\"}")

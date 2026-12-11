@@ -143,6 +143,30 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _joinc(xs: List[String]) -> String:
+    var out = String("")
+    for i in range(len(xs)):
+        if i > 0:
+            out += ","
+        out += xs[i]
+    return out
+
+
+def _xpart(s: String, i: Int) -> String:
+    """Part i of a text split on chr(31) (message and field values of a custom exception)."""
+    var k = 0
+    var start = 0
+    var sep = chr(31)
+    while True:
+        var e = _find(s, sep, start)
+        if k == i:
+            return _slice(s, start, e if e >= 0 else s.byte_length())
+        if e < 0:
+            return String("")
+        start = e + 1
+        k += 1
+
+
 def _hfind(hs: String, name: String) -> Int:
     """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
     var start = 0
@@ -690,40 +714,47 @@ def handle(method: String, target: String, body: String, headers: String) raises
     if len(segs) == 1 and segs[0] == "whoami":
         path_matched = True
         if method == "GET":
+            var errs = List[String]()
             var a_user_agent = (_hget(headers, "user-agent") if _hhas(headers, "user-agent") else String("unknown"))
             var a_x_debug = (_hget(headers, "x-debug") if _hhas(headers, "x-debug") else String("false"))
             var n_x_debug = _lax_btext(a_x_debug)
             if n_x_debug == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"bool_parsing\",\"loc\":[\"header\",\"x-debug\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":") + _js(a_x_debug) + String("}"))
             var a_session = (_cget(headers, "session") if _chas(headers, "session") else String(""))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_whoami(a_user_agent, n_x_debug == "1", a_session)
     if len(segs) == 1 and segs[0] == "limits":
         path_matched = True
         if method == "GET":
-            if not _hhas(headers, "x-rate"):
-                return String("422")
-            var a_x_rate = _hget(headers, "x-rate")
+            var errs = List[String]()
+            var a_x_rate = (_hget(headers, "x-rate") if _hhas(headers, "x-rate") else String(""))
+            var h_x_rate = _hhas(headers, "x-rate")
+            if not h_x_rate:
+                errs.append(String("{\"type\":\"missing\",\"loc\":[\"header\",\"x-rate\"],\"msg\":\"Field required\",\"input\":") + String("null") + String("}"))
             var n_x_rate = _lax_text(a_x_rate, True)
-            if n_x_rate == "!bad":
-                return String("422")
+            if h_x_rate and n_x_rate == "!bad":
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"header\",\"x-rate\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_x_rate) + String("}"))
             var a_theme = (_cget(headers, "theme") if _chas(headers, "theme") else String("light"))
             var a_visits = (_cget(headers, "visits") if _chas(headers, "visits") else String("0"))
             var n_visits = _lax_text(a_visits, True)
             if n_visits == "!bad":
-                return String("422")
+                errs.append(String("{\"type\":\"int_parsing\",\"loc\":[\"cookie\",\"visits\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":") + _js(a_visits) + String("}"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_limits(atol(n_x_rate), a_theme, atol(n_visits))
     if len(segs) == 1 and segs[0] == "secret":
         path_matched = True
         if method == "GET":
-            var bad = False
+            var errs = List[String]()
             var ok_api_key = True
-            if not _hhas(headers, "x-api-key"):
+            var a_api_key_x_api_key = (_hget(headers, "x-api-key") if _hhas(headers, "x-api-key") else String(""))
+            var h_api_key_x_api_key = _hhas(headers, "x-api-key")
+            if not h_api_key_x_api_key:
+                errs.append(String("{\"type\":\"missing\",\"loc\":[\"header\",\"x-api-key\"],\"msg\":\"Field required\",\"input\":") + String("null") + String("}"))
                 ok_api_key = False
-            var a_api_key_x_api_key = _hget(headers, "x-api-key")
             var dv_api_key = String("")
-            if not ok_api_key:
-                bad = True
-            else:
+            if ok_api_key:
                 try:
                     dv_api_key = api_key(a_api_key_x_api_key)
                 except _e:
@@ -731,9 +762,9 @@ def handle(method: String, target: String, body: String, headers: String) raises
                     if _slice(m, 0, 6) == "!http ":
                         return _slice(m, 6, m.byte_length())
                     raise Error(m)
-            if bad:
-                return String("422")
             var a_lang = (_hget(headers, "lang") if _hhas(headers, "lang") else String("en"))
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_secret(dv_api_key, a_lang)
     if path_matched:
         return String("405 {\"detail\":\"Method Not Allowed\"}")
