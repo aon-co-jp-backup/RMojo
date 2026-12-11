@@ -1,0 +1,7 @@
+POST /b {"n": 1, "n": 2} 200 {"n":2,"s":""}
+POST /b {"n": "x", "n": 3} 200 {"n":3,"s":""}
+POST /b {"n": 3, "n": "x"} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"x"}]}
+POST /b {"\u006e": 4, "s": "a"} 200 {"n":4,"s":"a"}
+POST /b {"n": 1, "\u006e": 5} 200 {"n":5,"s":""}
+POST /b {"s": 1, "z": 1, "s": 2} 422 {"detail":[{"type":"missing","loc":["body","n"],"msg":"Field required","input":{"s":2,"z":1}},{"type":"string_type","loc":["body","s"],"msg":"Input should be a valid string","input":2}]}
+POST /b [{"a": 1, "b": 2, "a": 3}] 422 {"detail":[{"type":"model_attributes_type","loc":["body"],"msg":"Input should be a valid dictionary or object to extract fields from","input":[{"a":3,"b":2}]}]}

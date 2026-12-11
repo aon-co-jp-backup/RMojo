@@ -380,11 +380,16 @@ def _jc(s: String, i0: Int, mut out: List[String]) raises -> Int:
         if i < n and Int(b[i]) == close:
             out[0] += "}" if c == 123 else "]"
             return i + 1
+        # an object keeps each key at its first position with its last value (as a Python dict)
+        var keys = List[String]()
+        var vals = List[String]()
         var first = True
         while True:
-            if not first:
-                out[0] += ","
-            first = False
+            var key = String("")
+            if c == 91:
+                if not first:
+                    out[0] += ","
+                first = False
             if c == 123:
                 i = _jskip(s, i)
                 if i >= n or Int(b[i]) != 34:
@@ -392,19 +397,39 @@ def _jc(s: String, i0: Int, mut out: List[String]) raises -> Int:
                 var ke = _jend(s, i)
                 if ke < 0:
                     return -1
-                out[0] += _js(_junq(_slice(s, i, ke))) + ":"
+                key = _js(_junq(_slice(s, i, ke)))
                 i = _jskip(s, ke)
                 if i >= n or Int(b[i]) != 58:
                     return -1
                 i += 1
-            i = _jc(s, i, out)
-            if i < 0:
-                return -1
+            if c == 123:
+                var tmp = List[String]()
+                tmp.append(String(""))
+                i = _jc(s, i, tmp)
+                if i < 0:
+                    return -1
+                var at = -1
+                for x in range(len(keys)):
+                    if keys[x] == key:
+                        at = x
+                if at < 0:
+                    keys.append(key)
+                    vals.append(tmp[0])
+                else:
+                    vals[at] = tmp[0]
+            else:
+                i = _jc(s, i, out)
+                if i < 0:
+                    return -1
             i = _jskip(s, i)
             if i < n and Int(b[i]) == 44:
                 i += 1
                 continue
             if i < n and Int(b[i]) == close:
+                for x in range(len(keys)):
+                    if x > 0:
+                        out[0] += ","
+                    out[0] += keys[x] + ":" + vals[x]
                 out[0] += "}" if c == 123 else "]"
                 return i + 1
             return -1
@@ -602,7 +627,13 @@ def _jfield(s: String, key: String) -> String:
         e = _jend(s, i)
         if e < 0:
             return String("!invalid")
-        if k == "\"" + key + "\"":
+        var same = k == "\"" + key + "\""
+        if not same and k.find("\\") >= 0:
+            try:
+                same = _junq(k) == key
+            except:
+                pass
+        if same:
             found = String(s[byte=i:e])
         i = _jskip(s, e)
         if i < n and Int(b[i]) == 44:
