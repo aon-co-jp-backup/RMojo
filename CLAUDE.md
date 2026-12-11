@@ -553,3 +553,17 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 - py2mojo: `if obj:`, `while obj:`, `not obj` and `x if obj else y` follow Python's rule: `__bool__(self) -> bool` if defined, else `__len__() != 0`, else always true (generated as `_known(obj, True)`). A `__bool__` whose return type is not `bool` is refused.
 - **Measured**: **all 26 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `truthy` (an Account with `__bool__`, a Queue with only `__len__` emptied by `while q:`, and a Plain class with neither). RMojo itself is unchanged. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped.
 - Deferred: `__hash__` (objects as dict keys): Mojo's `Dict` keys must satisfy `KeyElement` (hashable, equality-comparable, copyable), and Python's default (identity hashing) means something else, so it needs a design. Dynamic dispatch also remains deferred.
+
+## 2026-12-11 追記(29): パス・クエリ引数の型変換(float・bool、pydantic の文字列規則) / Typed path and query parameters (float, bool, pydantic string rules)
+**日本語**:
+- `fastapi2mojo.py`: パス・クエリ引数に `float`・`bool` を追加し、`int` も含めて pydantic の lax モードの「文字列から」の規則に合わせた(本物の FastAPI 0.166.0 で実測): 前後の空白、数字の間の `_`、`+7`・`.5`・`1.`(Python の `float()` の書き方)、int は整数値の float(`7.0`)も受ける。bool は `1/0/on/off/t/f/true/false/y/n/yes/no`(大文字小文字は問わない)。URL の `%XX` と、クエリの `+`(空白)を Starlette と同じく復号する。同じクエリ名が複数あれば最後が勝つ(Starlette の `QueryParams` と同じ。これまで最初が勝っていたのを修正)。
+- **既存の食い違いの修正**: これまで int の引数は符号つきの整数しか受けず、`7.0`・`" 3 "`・`1_0` を 422 にしていた(FastAPI は受ける)。
+- 未対応(明示的に止める): `%XX` で表した ASCII 以外の文字(例外になる)。`inf`/`nan` は FastAPI が応答を JSON にできず失敗するため見本から外した。
+- **実測**: 新しい見本 `api_params`(29要求)を含む**全27見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(API の見本は本物の FastAPI の出力と比較)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。
+- 次: `Depends`、例外ハンドラー。
+**English**:
+- `fastapi2mojo.py`: path and query parameters may now be `float` or `bool`, and all of them, `int` included, follow pydantic's lax rules for strings (measured against the real FastAPI 0.166.0): surrounding spaces, `_` between digits, `+7`, `.5` and `1.` (Python `float()` spellings); an int also takes a whole float such as `7.0`. bool takes `1/0/on/off/t/f/true/false/y/n/yes/no` in any case. URL `%XX` escapes and `+` (space) in queries are decoded as Starlette does. When a query name repeats, the last one wins (as in Starlette's `QueryParams`; the converter used the first one).
+- **Fix of an existing mismatch**: int parameters used to accept only signed integers and answered 422 for `7.0`, `" 3 "` and `1_0`, which FastAPI accepts.
+- Not supported (stopped explicitly): non-ASCII characters written as `%XX` (raises). `inf`/`nan` were left out of the sample because FastAPI fails to render them as JSON.
+- **Measured**: **all 27 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_params` (29 requests); API samples are compared with the real FastAPI output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.
+- Next: `Depends`, exception handlers.
