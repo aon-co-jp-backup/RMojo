@@ -1,3 +1,7 @@
+GET /db 200 {"db":"db_main","retries":6}
+GET /db?tenant=acme&n=1 200 {"db":"db_acme","retries":2}
+GET /db?tenant=blocked 423 {"detail":"tenant locked"}
+GET /db?n=x 422
 GET /items 200 {"size":10,"offset":0}
 GET /items?limit=5 200 {"size":5,"offset":0}
 GET /items?limit=5&big=yes 200 {"size":50,"offset":0}

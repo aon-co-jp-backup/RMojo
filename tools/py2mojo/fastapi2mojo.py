@@ -888,6 +888,8 @@ def convert(src):
                 continue
             if mod in ("fastapi.responses", "starlette.responses") and names <= {"JSONResponse"}:
                 continue
+            if mod in ("typing", "collections.abc") and names <= {"Iterator", "Generator"}:
+                continue  # annotations of `yield` dependencies
             if mod == "pydantic" and names <= {"BaseModel"}:
                 continue
             if mod is None and names == {"rfastapi"} and not s.names[0].asname:
@@ -986,6 +988,26 @@ def convert(src):
                        for a, d in zip(fn.args.args, [None] * (len(fn.args.args) - len(fn.args.defaults)) + list(fn.args.defaults))
                        if isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id in ("Header", "Cookie"))
     for s in deps.values():
+        ys = [n for n in ast.walk(s) if isinstance(n, (ast.Yield, ast.YieldFrom))]
+        if ys:
+            # `yield` dependency: the yielded value is the dependency's value. FastAPI runs the code after `yield`
+            # once the response is done (outside what a route can observe here), so only a final `yield v` with
+            # nothing after it is converted; `try/finally` cleanup and anything after the yield are refused
+            last = s.body[-1]
+            if len(ys) != 1 or not (isinstance(last, ast.Expr) and last.value is ys[0] and isinstance(ys[0], ast.Yield)
+                                    and ys[0].value is not None):
+                raise Unsupported("yield dependency %s: only one final `yield value` (no cleanup after it)" % s.name)
+            r = s.returns
+            ok = isinstance(r, ast.Subscript) and isinstance(r.value, ast.Name) and r.value.id in ("Iterator", "Generator")
+            if not ok:
+                raise Unsupported("yield dependency %s needs -> Iterator[T] or Generator[T, None, None]" % s.name)
+            inner = r.slice.elts[0] if isinstance(r.slice, ast.Tuple) else r.slice
+            if r.value.id == "Generator" and not (isinstance(r.slice, ast.Tuple) and len(r.slice.elts) == 3
+                                                  and all(ast.unparse(e) == "None" for e in r.slice.elts[1:])):
+                raise Unsupported("yield dependency %s: Generator[T, None, None] only" % s.name)
+            s.returns = inner
+            s.body[-1] = ast.Return(value=ys[0].value)
+            ast.fix_missing_locations(s)
         a = s.args
         if a.vararg or a.kwarg or a.kwonlyargs or s.decorator_list:
             raise Unsupported("dependency shape of %s" % s.name)

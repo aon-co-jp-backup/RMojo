@@ -675,6 +675,21 @@ def ratio(scale: Float64) raises -> Float64:
     return (scale / Float64(2))
 
 
+def db_name(tenant: String) raises -> String:
+    if (tenant == String("blocked")):
+        raise Error(String("!http ") + String("423 {\"detail\":") + _js(String("tenant locked")) + String("}"))
+    var name = (String("db_") + tenant)
+    return name
+
+
+def retries(n: Int) raises -> Int:
+    return (n * 2)
+
+
+def h_db(name: String, r: Int) raises -> String:
+    return String("200 ") + String("{") + String("\"db\":") + _js(name) + String(",") + String("\"retries\":") + String(r) + String("}")
+
+
 def h_items(size: Int, offset: Int) raises -> String:
     return String("200 ") + String("{") + String("\"size\":") + String(size) + String(",") + String("\"offset\":") + String(offset) + String("}")
 
@@ -695,6 +710,42 @@ def handle(method: String, target: String, body: String) raises -> String:
     var qs = String("") if qi < 0 else _slice(target, qi + 1, target.byte_length())
     var segs = _split_path(path)
     var path_matched = False
+    if len(segs) == 1 and segs[0] == "db":
+        path_matched = True
+        if method == "GET":
+            var bad = False
+            var ok_db_name = True
+            var a_db_name_tenant = (_qget(qs, "tenant") if _qhas(qs, "tenant") else String("main"))
+            var dv_db_name = String("")
+            if not ok_db_name:
+                bad = True
+            else:
+                try:
+                    dv_db_name = db_name(a_db_name_tenant)
+                except _e:
+                    var m = String(_e)
+                    if _slice(m, 0, 6) == "!http ":
+                        return _slice(m, 6, m.byte_length())
+                    raise Error(m)
+            var ok_retries = True
+            var a_retries_n = (_qget(qs, "n") if _qhas(qs, "n") else String("3"))
+            var n_retries_n = _lax_text(a_retries_n, True)
+            if n_retries_n == "!bad":
+                ok_retries = False
+            var dv_retries = 0
+            if not ok_retries:
+                bad = True
+            else:
+                try:
+                    dv_retries = retries(atol(n_retries_n))
+                except _e:
+                    var m = String(_e)
+                    if _slice(m, 0, 6) == "!http ":
+                        return _slice(m, 6, m.byte_length())
+                    raise Error(m)
+            if bad:
+                return String("422")
+            return h_db(dv_db_name, dv_retries)
     if len(segs) == 1 and segs[0] == "items":
         path_matched = True
         if method == "GET":
@@ -812,6 +863,10 @@ def handle(method: String, target: String, body: String) raises -> String:
 
 
 def main() raises:
+    print("GET /db", handle("GET", "/db", ""))
+    print("GET /db?tenant=acme&n=1", handle("GET", "/db?tenant=acme&n=1", ""))
+    print("GET /db?tenant=blocked", handle("GET", "/db?tenant=blocked", ""))
+    print("GET /db?n=x", handle("GET", "/db?n=x", ""))
     print("GET /items", handle("GET", "/items", ""))
     print("GET /items?limit=5", handle("GET", "/items?limit=5", ""))
     print("GET /items?limit=5&big=yes", handle("GET", "/items?limit=5&big=yes", ""))

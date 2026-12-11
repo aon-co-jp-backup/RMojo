@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from typing import Generator
+
 from fastapi import Depends, FastAPI, HTTPException
 
 app = FastAPI()
@@ -23,6 +26,22 @@ def ratio(scale: float = 1.0) -> float:
     return scale / 2
 
 
+def db_name(tenant: str = "main") -> Iterator[str]:
+    if tenant == "blocked":
+        raise HTTPException(status_code=423, detail="tenant locked")
+    name = "db_" + tenant
+    yield name
+
+
+def retries(n: int = 3) -> Generator[int, None, None]:
+    yield n * 2
+
+
+@app.get("/db")
+def db(name: str = Depends(db_name), r: int = Depends(retries)):
+    return {"db": name, "retries": r}
+
+
 @app.get("/items")
 def items(size: int = Depends(page_size), offset: int = 0):
     return {"size": size, "offset": offset}
@@ -41,6 +60,10 @@ def report(uid: int, user: str = Depends(current_user), size: int = Depends(page
 
 
 REQUESTS = [
+    ("GET", "/db"),
+    ("GET", "/db?tenant=acme&n=1"),
+    ("GET", "/db?tenant=blocked"),
+    ("GET", "/db?n=x"),
     ("GET", "/items"),
     ("GET", "/items?limit=5"),
     ("GET", "/items?limit=5&big=yes"),

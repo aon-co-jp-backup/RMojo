@@ -182,6 +182,18 @@ class Refuses(unittest.TestCase):
             with self.assertRaises(Unsupported):
                 fastapi2mojo.convert(head + body + route)
 
+    def test_yield_dependency_limits(self):
+        head = "from collections.abc import Iterator\nfrom fastapi import Depends, FastAPI\napp = FastAPI()\n"
+        route = "@app.get('/a')\ndef a(x: int = Depends(d)):\n    return x\nREQUESTS = []\n"
+        ok = head + "def d(n: int = 1) -> Iterator[int]:\n    yield n\n" + route
+        self.assertIn("return n", fastapi2mojo.convert(ok))
+        for dep in ("def d(n: int = 1) -> Iterator[int]:\n    yield n\n    print('closed')\n",     # cleanup after yield
+                    "def d(n: int = 1) -> Iterator[int]:\n    try:\n        yield n\n    finally:\n        print(1)\n",
+                    "def d(n: int = 1) -> int:\n    yield n\n",                                     # not an iterator type
+                    "def d(n: int = 1) -> Iterator[int]:\n    yield n\n    yield n\n"):
+            with self.assertRaises(Unsupported):
+                fastapi2mojo.convert(head + dep + route)
+
     def test_route_shape(self):
         out = fastapi2mojo.convert("from rfastapi import FastAPI\napp = FastAPI()\n@app.get('/a/{k}')\ndef a(k: int):\n    return {'k': k}\nREQUESTS = [('GET', '/a/1')]\n")
         self.assertIn('def h_a(k: Int) raises -> String:', out)
