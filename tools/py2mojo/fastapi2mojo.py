@@ -98,14 +98,49 @@ def _qhas(qs: String, name: String) -> Bool:
     return False
 
 
-def _qget(qs: String, name: String) -> String:
+def _qget(qs: String, name: String) raises -> String:
+    # the last occurrence wins, as in Starlette's QueryParams
+    var out = String("")
     for part in _split_amp(qs):
         var e = _find(part, "=", 0)
         if e >= 0 and _slice(part, 0, e) == name:
-            return _slice(part, e + 1, part.byte_length())
+            out = _pct(_slice(part, e + 1, part.byte_length()), True)
         if e < 0 and part == name:
-            return String("")
-    return String("")
+            out = String("")
+    return out
+
+
+def _hexv(c: Int) -> Int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 102:
+        return c - 87
+    if c >= 65 and c <= 70:
+        return c - 55
+    return -1
+
+
+def _pct(s: String, plus: Bool) raises -> String:
+    """URL decoding of %XX (and + as a space in a query), as Starlette does. Only ASCII escapes are decoded;
+    an escaped byte >= 0x80 (a percent-encoded UTF-8 character) is not supported and raises."""
+    var b = s.as_bytes()
+    var out = String("")
+    var i = 0
+    while i < len(b):
+        var c = Int(b[i])
+        if c == 37 and i + 2 < len(b) and _hexv(Int(b[i + 1])) >= 0 and _hexv(Int(b[i + 2])) >= 0:
+            var v = _hexv(Int(b[i + 1])) * 16 + _hexv(Int(b[i + 2]))
+            if v >= 128:
+                raise Error("percent-encoded non-ASCII is not supported")
+            out += chr(v)
+            i += 3
+            continue
+        if plus and c == 43:
+            out += " "
+        else:
+            out += _slice(s, i, i + 1)
+        i += 1
+    return out
 
 
 def _split_amp(qs: String) -> List[String]:
@@ -363,27 +398,82 @@ def _lax_num(raw: String, want_int: Bool) raises -> String:
         return String("1")
     if raw == "false":
         return String("0")
-    var u = raw
     if _jisstr(raw):
-        var t = _junq(raw)
-        var b = t.as_bytes()
-        var a = 0
-        var z = len(b)
-        while a < z and (Int(b[a]) == 32 or Int(b[a]) == 9 or Int(b[a]) == 10 or Int(b[a]) == 13):
-            a += 1
-        while z > a and (Int(b[z - 1]) == 32 or Int(b[z - 1]) == 9 or Int(b[z - 1]) == 10 or Int(b[z - 1]) == 13):
-            z -= 1
-        # an underscore is allowed only between two digits (as in Python's int()/float())
-        u = String("")
-        for k in range(a, z):
-            var c = Int(b[k])
-            if c >= 128:
+        return _lax_text(_junq(raw), want_int)
+    return _lax_fin(raw, want_int)
+
+
+def _lax_text(t: String, want_int: Bool) raises -> String:
+    """pydantic lax-mode number from a string (a quoted JSON value, or a path/query parameter)."""
+    var b = t.as_bytes()
+    var a = 0
+    var z = len(b)
+    while a < z and (Int(b[a]) == 32 or Int(b[a]) == 9 or Int(b[a]) == 10 or Int(b[a]) == 13):
+        a += 1
+    while z > a and (Int(b[z - 1]) == 32 or Int(b[z - 1]) == 9 or Int(b[z - 1]) == 10 or Int(b[z - 1]) == 13):
+        z -= 1
+    # an underscore is allowed only between two digits (as in Python's int()/float())
+    var u = String("")
+    for k in range(a, z):
+        var c = Int(b[k])
+        if c >= 128:
+            return String("!bad")
+        if c == 95:
+            if k == a or k + 1 >= z or Int(b[k - 1]) < 48 or Int(b[k - 1]) > 57 or Int(b[k + 1]) < 48 or Int(b[k + 1]) > 57:
                 return String("!bad")
-            if c == 95:
-                if k == a or k + 1 >= z or Int(b[k - 1]) < 48 or Int(b[k - 1]) > 57 or Int(b[k + 1]) < 48 or Int(b[k + 1]) > 57:
-                    return String("!bad")
-                continue
-            u += String(t[byte=k:k + 1])
+            continue
+        u += String(t[byte=k:k + 1])
+    var v = _pynorm(u)
+    if v == "!bad":
+        return v
+    return _lax_fin(v, want_int)
+
+
+def _pynorm(u: String) -> String:
+    """Python float()/int() spelling ([+-], `.5`, `1.`) rewritten in the JSON number grammar, or "!bad"."""
+    var b = u.as_bytes()
+    var n = len(b)
+    var i = 0
+    var out = String("")
+    if i < n and (Int(b[i]) == 43 or Int(b[i]) == 45):
+        if Int(b[i]) == 45:
+            out += "-"
+        i += 1
+    var ip = String("")
+    while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+        ip += String(u[byte=i:i + 1])
+        i += 1
+    var fp = String("")
+    var dot = False
+    if i < n and Int(b[i]) == 46:
+        dot = True
+        i += 1
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            fp += String(u[byte=i:i + 1])
+            i += 1
+    if ip.byte_length() == 0 and fp.byte_length() == 0:
+        return String("!bad")
+    out += ip if ip.byte_length() > 0 else String("0")
+    if dot:
+        out += "." + (fp if fp.byte_length() > 0 else String("0"))
+    if i < n and (Int(b[i]) == 101 or Int(b[i]) == 69):
+        out += "e"
+        i += 1
+        if i < n and (Int(b[i]) == 43 or Int(b[i]) == 45):
+            out += String(u[byte=i:i + 1])
+            i += 1
+        var e0 = i
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            out += String(u[byte=i:i + 1])
+            i += 1
+        if i == e0:
+            return String("!bad")
+    if i != n:
+        return String("!bad")
+    return out
+
+
+def _lax_fin(u: String, want_int: Bool) raises -> String:
     if not _is_num(u):
         return String("!bad")
     if not want_int or _is_int(u):
@@ -442,7 +532,11 @@ def _lax_bool(raw: String) raises -> String:
         return String("!bad")
     if not _jisstr(raw):
         return String("!bad")
-    var w = _junq(raw).lower()
+    return _lax_btext(_junq(raw))
+
+
+def _lax_btext(t: String) -> String:
+    var w = t.lower()
     if w == "1" or w == "on" or w == "t" or w == "true" or w == "y" or w == "yes":
         return String("1")
     if w == "0" or w == "off" or w == "f" or w == "false" or w == "n" or w == "no":
@@ -667,7 +761,7 @@ def convert(src):
     conv.body_vars = {}
     conv.emit(0, "# Generated by RMojo tools/py2mojo/fastapi2mojo.py")
     conv.lines.extend(HELPERS.strip("\n").split("\n"))
-    if models:
+    if True:  # body helpers also hold the lax number/bool rules used by path and query parameters
         conv.emit(0, "")
         conv.emit(0, "")
         conv.lines.extend(BODY_HELPERS.strip("\n").split("\n"))
@@ -696,8 +790,8 @@ def convert(src):
                 params.append((a.arg, a.annotation.id, "body", None))
                 continue
             t = ann_type(a.annotation) if a.annotation is not None else None
-            if t not in ("int", "str"):
-                raise Unsupported("parameter %s of %s (int/str only)" % (a.arg, fn.name))
+            if t not in ("int", "str", "float", "bool"):
+                raise Unsupported("parameter %s of %s (int/float/bool/str only)" % (a.arg, fn.name))
             if d is not None and not (isinstance(d, ast.Constant) and type(d.value).__name__ == t):
                 raise Unsupported("default of %s" % a.arg)
             params.append((a.arg, t, "path" if a.arg in pnames else "query", d))
@@ -807,20 +901,28 @@ def convert(src):
                     call.append(v)
                 continue
             if kind == "path":
-                src = "segs[%d]" % segs.index("{%s}" % name)
+                src = "_pct(segs[%d], False)" % segs.index("{%s}" % name)
             else:
                 if d is None:
                     conv.emit(3, "if not _qhas(qs, %s):" % q(name))
                     conv.emit(4, "return String(\"422\")")
                     src = "_qget(qs, %s)" % q(name)
                 else:
-                    dv = str(d.value) if t == "int" else d.value
+                    dv = {"int": str, "float": repr, "bool": lambda v: "true" if v else "false"}.get(t, lambda v: v)(d.value)
                     src = "(_qget(qs, %s) if _qhas(qs, %s) else String(%s))" % (q(name), q(name), q(dv))
             conv.emit(3, "var a_%s = %s" % (name, src))
-            if t == "int":
-                conv.emit(3, "if not _is_int(a_%s):" % name)
+            if t in ("int", "float"):
+                # pydantic lax mode from a string (as for quoted JSON numbers): spaces, `_` between digits,
+                # whole floats for int
+                conv.emit(3, "var n_%s = _lax_text(a_%s, %s)" % (name, name, "True" if t == "int" else "False"))
+                conv.emit(3, "if n_%s == \"!bad\":" % name)
                 conv.emit(4, "return String(\"422\")")
-                call.append("atol(a_%s)" % name)
+                call.append("%s(n_%s)" % ("atol" if t == "int" else "atof", name))
+            elif t == "bool":
+                conv.emit(3, "var n_%s = _lax_btext(a_%s)" % (name, name))
+                conv.emit(3, "if n_%s == \"!bad\":" % name)
+                conv.emit(4, "return String(\"422\")")
+                call.append("n_%s == \"1\"" % name)
             else:
                 call.append("a_%s" % name)
         conv.emit(3, "return %s(%s)" % (hname, ", ".join(call)))

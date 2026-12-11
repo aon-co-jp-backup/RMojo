@@ -63,14 +63,49 @@ def _qhas(qs: String, name: String) -> Bool:
     return False
 
 
-def _qget(qs: String, name: String) -> String:
+def _qget(qs: String, name: String) raises -> String:
+    # the last occurrence wins, as in Starlette's QueryParams
+    var out = String("")
     for part in _split_amp(qs):
         var e = _find(part, "=", 0)
         if e >= 0 and _slice(part, 0, e) == name:
-            return _slice(part, e + 1, part.byte_length())
+            out = _pct(_slice(part, e + 1, part.byte_length()), True)
         if e < 0 and part == name:
-            return String("")
-    return String("")
+            out = String("")
+    return out
+
+
+def _hexv(c: Int) -> Int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 102:
+        return c - 87
+    if c >= 65 and c <= 70:
+        return c - 55
+    return -1
+
+
+def _pct(s: String, plus: Bool) raises -> String:
+    """URL decoding of %XX (and + as a space in a query), as Starlette does. Only ASCII escapes are decoded;
+    an escaped byte >= 0x80 (a percent-encoded UTF-8 character) is not supported and raises."""
+    var b = s.as_bytes()
+    var out = String("")
+    var i = 0
+    while i < len(b):
+        var c = Int(b[i])
+        if c == 37 and i + 2 < len(b) and _hexv(Int(b[i + 1])) >= 0 and _hexv(Int(b[i + 2])) >= 0:
+            var v = _hexv(Int(b[i + 1])) * 16 + _hexv(Int(b[i + 2]))
+            if v >= 128:
+                raise Error("percent-encoded non-ASCII is not supported")
+            out += chr(v)
+            i += 3
+            continue
+        if plus and c == 43:
+            out += " "
+        else:
+            out += _slice(s, i, i + 1)
+        i += 1
+    return out
 
 
 def _split_amp(qs: String) -> List[String]:
@@ -162,6 +197,366 @@ def _jls(xs: List[String]) -> String:
     return out + "]"
 
 
+def _jskip(s: String, i0: Int) -> Int:
+    var b = s.as_bytes()
+    var i = i0
+    while i < len(b) and (Int(b[i]) == 32 or Int(b[i]) == 9 or Int(b[i]) == 10 or Int(b[i]) == 13):
+        i += 1
+    return i
+
+
+def _jend(s: String, i0: Int) -> Int:
+    """End (exclusive) of the JSON value starting at i0, or -1 when it is malformed."""
+    var b = s.as_bytes()
+    var n = len(b)
+    if i0 >= n:
+        return -1
+    var c = Int(b[i0])
+    if c == 34:
+        var i = i0 + 1
+        while i < n:
+            if Int(b[i]) == 92:
+                # strict JSON escapes only: \" \\ \/ \b \f \n \r \t \uXXXX
+                if i + 1 >= n:
+                    return -1
+                var e = Int(b[i + 1])
+                if e == 117:
+                    if _hex4(s, i + 2) < 0:
+                        return -1
+                    i += 6
+                    continue
+                if e != 34 and e != 92 and e != 47 and e != 98 and e != 102 and e != 110 and e != 114 and e != 116:
+                    return -1
+                i += 2
+                continue
+            if Int(b[i]) == 34:
+                return i + 1
+            if Int(b[i]) < 32:
+                return -1  # raw control characters are not allowed inside JSON strings
+            i += 1
+        return -1
+    if c == 123 or c == 91:
+        var depth = 0
+        var i = i0
+        while i < n:
+            var d = Int(b[i])
+            if d == 34:
+                var e = _jend(s, i)
+                if e < 0:
+                    return -1
+                i = e
+                continue
+            if d == 123 or d == 91:
+                depth += 1
+            elif d == 125 or d == 93:
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        return -1
+    var i = i0
+    while i < n:
+        var d = Int(b[i])
+        if d == 44 or d == 125 or d == 93 or d == 32 or d == 9 or d == 10 or d == 13:
+            break
+        i += 1
+    if i == i0:
+        return -1
+    return i
+
+
+def _jfield(s: String, key: String) -> String:
+    """Raw JSON text of `key` in the top-level object `s`; "!missing" or "!invalid" otherwise (last duplicate wins)."""
+    var b = s.as_bytes()
+    var n = len(b)
+    var found = String("!missing")
+    var i = _jskip(s, 0)
+    if i >= n or Int(b[i]) != 123:
+        return String("!invalid")
+    i = _jskip(s, i + 1)
+    if i < n and Int(b[i]) == 125:
+        i = _jskip(s, i + 1)
+        return found if i == n else String("!invalid")
+    while True:
+        if i >= n or Int(b[i]) != 34:
+            return String("!invalid")
+        var e = _jend(s, i)
+        if e < 0:
+            return String("!invalid")
+        var k = String(s[byte=i:e])
+        i = _jskip(s, e)
+        if i >= n or Int(b[i]) != 58:
+            return String("!invalid")
+        i = _jskip(s, i + 1)
+        e = _jend(s, i)
+        if e < 0:
+            return String("!invalid")
+        if k == "\"" + key + "\"":
+            found = String(s[byte=i:e])
+        i = _jskip(s, e)
+        if i < n and Int(b[i]) == 44:
+            i = _jskip(s, i + 1)
+            continue
+        if i < n and Int(b[i]) == 125:
+            i = _jskip(s, i + 1)
+            break
+        return String("!invalid")
+    if i != n:
+        return String("!invalid")
+    return found
+
+
+def _is_num(s: String) -> Bool:
+    """JSON number grammar: -?digits(.digits)?([eE][+-]?digits)?"""
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = 0
+    if i < n and Int(b[i]) == 45:
+        i += 1
+    var d0 = i
+    while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+        i += 1
+    if i == d0:
+        return False
+    if i < n and Int(b[i]) == 46:
+        i += 1
+        var f0 = i
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            i += 1
+        if i == f0:
+            return False
+    if i < n and (Int(b[i]) == 101 or Int(b[i]) == 69):
+        i += 1
+        if i < n and (Int(b[i]) == 43 or Int(b[i]) == 45):
+            i += 1
+        var e0 = i
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            i += 1
+        if i == e0:
+            return False
+    return i == n
+
+
+def _lax_num(raw: String, want_int: Bool) raises -> String:
+    """pydantic lax-mode number: the normalized digits, or "!bad"."""
+    if raw == "true":
+        return String("1")
+    if raw == "false":
+        return String("0")
+    if _jisstr(raw):
+        return _lax_text(_junq(raw), want_int)
+    return _lax_fin(raw, want_int)
+
+
+def _lax_text(t: String, want_int: Bool) raises -> String:
+    """pydantic lax-mode number from a string (a quoted JSON value, or a path/query parameter)."""
+    var b = t.as_bytes()
+    var a = 0
+    var z = len(b)
+    while a < z and (Int(b[a]) == 32 or Int(b[a]) == 9 or Int(b[a]) == 10 or Int(b[a]) == 13):
+        a += 1
+    while z > a and (Int(b[z - 1]) == 32 or Int(b[z - 1]) == 9 or Int(b[z - 1]) == 10 or Int(b[z - 1]) == 13):
+        z -= 1
+    # an underscore is allowed only between two digits (as in Python's int()/float())
+    var u = String("")
+    for k in range(a, z):
+        var c = Int(b[k])
+        if c >= 128:
+            return String("!bad")
+        if c == 95:
+            if k == a or k + 1 >= z or Int(b[k - 1]) < 48 or Int(b[k - 1]) > 57 or Int(b[k + 1]) < 48 or Int(b[k + 1]) > 57:
+                return String("!bad")
+            continue
+        u += String(t[byte=k:k + 1])
+    var v = _pynorm(u)
+    if v == "!bad":
+        return v
+    return _lax_fin(v, want_int)
+
+
+def _pynorm(u: String) -> String:
+    """Python float()/int() spelling ([+-], `.5`, `1.`) rewritten in the JSON number grammar, or "!bad"."""
+    var b = u.as_bytes()
+    var n = len(b)
+    var i = 0
+    var out = String("")
+    if i < n and (Int(b[i]) == 43 or Int(b[i]) == 45):
+        if Int(b[i]) == 45:
+            out += "-"
+        i += 1
+    var ip = String("")
+    while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+        ip += String(u[byte=i:i + 1])
+        i += 1
+    var fp = String("")
+    var dot = False
+    if i < n and Int(b[i]) == 46:
+        dot = True
+        i += 1
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            fp += String(u[byte=i:i + 1])
+            i += 1
+    if ip.byte_length() == 0 and fp.byte_length() == 0:
+        return String("!bad")
+    out += ip if ip.byte_length() > 0 else String("0")
+    if dot:
+        out += "." + (fp if fp.byte_length() > 0 else String("0"))
+    if i < n and (Int(b[i]) == 101 or Int(b[i]) == 69):
+        out += "e"
+        i += 1
+        if i < n and (Int(b[i]) == 43 or Int(b[i]) == 45):
+            out += String(u[byte=i:i + 1])
+            i += 1
+        var e0 = i
+        while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+            out += String(u[byte=i:i + 1])
+            i += 1
+        if i == e0:
+            return String("!bad")
+    if i != n:
+        return String("!bad")
+    return out
+
+
+def _lax_fin(u: String, want_int: Bool) raises -> String:
+    if not _is_num(u):
+        return String("!bad")
+    if not want_int or _is_int(u):
+        return u
+    var f = atof(u)
+    if f != Float64(Int(f)) or f > 9007199254740992.0 or f < -9007199254740992.0:
+        return String("!bad")
+    return String(Int(f))
+
+
+def _jitems(s: String) -> List[String]:
+    """Raw items of the JSON array `s`, or ["!invalid"] when `s` is not a well-formed array."""
+    var out = List[String]()
+    var bad = List[String]()
+    bad.append(String("!invalid"))
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = _jskip(s, 0)
+    if i >= n or Int(b[i]) != 91:
+        return bad^
+    i = _jskip(s, i + 1)
+    if i < n and Int(b[i]) == 93:
+        i = _jskip(s, i + 1)
+        if i == n:
+            return out^
+        return bad^
+    while True:
+        var e = _jend(s, i)
+        if e < 0:
+            return bad^
+        out.append(String(s[byte=i:e]))
+        i = _jskip(s, e)
+        if i < n and Int(b[i]) == 44:
+            i = _jskip(s, i + 1)
+            continue
+        if i < n and Int(b[i]) == 93:
+            i = _jskip(s, i + 1)
+            break
+        return bad^
+    if i != n:
+        return bad^
+    return out^
+
+
+def _lax_bool(raw: String) raises -> String:
+    # pydantic lax mode (measured): true/false, the numbers 0 and 1 (also 1.0, 1e0, -0), and the strings
+    # 0/1/off/on/f/t/false/true/n/y/no/yes in any case; anything else is a validation error
+    if raw == "true" or raw == "false":
+        return String("1") if raw == "true" else String("0")
+    if _is_num(raw):
+        var f = atof(raw)
+        if f == 1.0:
+            return String("1")
+        if f == 0.0:
+            return String("0")
+        return String("!bad")
+    if not _jisstr(raw):
+        return String("!bad")
+    return _lax_btext(_junq(raw))
+
+
+def _lax_btext(t: String) -> String:
+    var w = t.lower()
+    if w == "1" or w == "on" or w == "t" or w == "true" or w == "y" or w == "yes":
+        return String("1")
+    if w == "0" or w == "off" or w == "f" or w == "false" or w == "n" or w == "no":
+        return String("0")
+    return String("!bad")
+
+
+def _jisstr(raw: String) -> Bool:
+    return raw.byte_length() >= 2 and _slice(raw, 0, 1) == "\""
+
+
+def _junq(raw: String) raises -> String:
+    """JSON string literal -> text (handles the escapes for quote, backslash, slash, n and t)."""
+    var b = raw.as_bytes()
+    var out = String("")
+    var i = 1
+    var n = raw.byte_length() - 1
+    while i < n:
+        var j = i
+        while j < n and Int(b[j]) != 92:
+            j += 1
+        out += String(raw[byte=i:j])
+        if j >= n:
+            break
+        var c = _slice(raw, j + 1, j + 2)
+        if c == "u":
+            # \uXXXX, joining a surrogate pair into one code point (validated by _jend)
+            var cp = _hex4(raw, j + 2)
+            i = j + 6
+            if cp >= 0xD800 and cp <= 0xDBFF and i + 6 <= n and _slice(raw, i, i + 2) == "\\u":
+                var lo = _hex4(raw, i + 2)
+                if lo >= 0xDC00 and lo <= 0xDFFF:
+                    cp = 0x10000 + (cp - 0xD800) * 1024 + (lo - 0xDC00)
+                    i += 6
+            if cp >= 0xD800 and cp <= 0xDFFF:
+                raise Error("lone surrogate in JSON string")
+            out += chr(cp)
+            continue
+        if c == "n":
+            out += "\n"
+        elif c == "t":
+            out += "\t"
+        elif c == "r":
+            out += "\r"
+        elif c == "b":
+            out += chr(8)
+        elif c == "f":
+            out += chr(12)
+        else:
+            out += c
+        i = j + 2
+    return out
+
+
+def _hex4(s: String, at: Int) -> Int:
+    """Value of 4 hex digits at byte offset `at`, or -1."""
+    var b = s.as_bytes()
+    if at + 4 > len(b):
+        return -1
+    var v = 0
+    for k in range(4):
+        var c = Int(b[at + k])
+        var d = -1
+        if c >= 48 and c <= 57:
+            d = c - 48
+        elif c >= 97 and c <= 102:
+            d = c - 87
+        elif c >= 65 and c <= 70:
+            d = c - 55
+        if d < 0:
+            return -1
+        v = v * 16 + d
+    return v
+
+
 def price_of(item_id: Int) raises -> Int:
     return ((item_id * 100) + 50)
 
@@ -204,31 +599,35 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 2 and segs[0] == "items":
         path_matched = True
         if method == "GET":
-            var a_item_id = segs[1]
-            if not _is_int(a_item_id):
+            var a_item_id = _pct(segs[1], False)
+            var n_item_id = _lax_text(a_item_id, True)
+            if n_item_id == "!bad":
                 return String("422")
             var a_q = (_qget(qs, "q") if _qhas(qs, "q") else String("none"))
             var a_qty = (_qget(qs, "qty") if _qhas(qs, "qty") else String("1"))
-            if not _is_int(a_qty):
+            var n_qty = _lax_text(a_qty, True)
+            if n_qty == "!bad":
                 return String("422")
-            return h_read_item(atol(a_item_id), a_q, atol(a_qty))
+            return h_read_item(atol(n_item_id), a_q, atol(n_qty))
     if len(segs) == 3 and segs[0] == "users" and segs[2] == "tags":
         path_matched = True
         if method == "GET":
-            var a_name = segs[1]
+            var a_name = _pct(segs[1], False)
             if not _qhas(qs, "n"):
                 return String("422")
             var a_n = _qget(qs, "n")
-            if not _is_int(a_n):
+            var n_n = _lax_text(a_n, True)
+            if n_n == "!bad":
                 return String("422")
-            return h_tags(a_name, atol(a_n))
+            return h_tags(a_name, atol(n_n))
     if len(segs) == 2 and segs[0] == "items":
         path_matched = True
         if method == "DELETE":
-            var a_item_id = segs[1]
-            if not _is_int(a_item_id):
+            var a_item_id = _pct(segs[1], False)
+            var n_item_id = _lax_text(a_item_id, True)
+            if n_item_id == "!bad":
                 return String("422")
-            return h_delete_item(atol(a_item_id))
+            return h_delete_item(atol(n_item_id))
     if len(segs) == 1 and segs[0] == "count":
         path_matched = True
         if method == "GET":
