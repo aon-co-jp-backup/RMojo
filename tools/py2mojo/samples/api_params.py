@@ -16,12 +16,19 @@ def flag(on: bool, name: str = "anon"):
     return {"on": on, "name": name}
 
 
+@app.get("/hello/{who}")
+def hello(who: str):
+    return {"hello": who, "n": len(who)}
+
+
 @app.get("/page/{n}")
 def page(n: int, size: float = 0.5):
     return {"n": n, "size": size}
 
 
 REQUESTS = [
+    ("GET", "/hello/J%C3%BCrgen"),
+    ("GET", "/hello/%E6%9D%B1%E4%BA%AC+x"),
     ("GET", "/scale/1.5"),
     ("GET", "/scale/2?x=3"),
     ("GET", "/scale/0.1?x=3&neg=true"),
@@ -34,6 +41,9 @@ REQUESTS = [
     ("GET", "/scale/1.5?neg=maybe"),
     ("GET", "/scale/1.5?x=4&x=5"),
     ("GET", "/flag?on=1"),
+    ("GET", "/flag?on=1&name=caf%C3%A9+%E6%97%A5%E6%9C%AC"),
+    ("GET", "/flag?on=1&name=%F0%9F%98%80%20ok"),
+    ("GET", "/flag?on=1&name=%41%42c%25"),
     ("GET", "/flag?on=yes&name=a+b%20c%21"),
     ("GET", "/scale/2%2E5?x=%203%20"),
     ("GET", "/flag?on=off&name=bob"),

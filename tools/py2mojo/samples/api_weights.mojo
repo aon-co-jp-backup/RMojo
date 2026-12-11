@@ -91,26 +91,52 @@ def _hexv(c: Int) -> Int:
     return -1
 
 
+def _u8more(c0: Int) -> Int:
+    """Continuation bytes after the UTF-8 lead byte c0, or -1 when c0 cannot start a character."""
+    if c0 < 128:
+        return 0
+    if c0 >= 194 and c0 <= 223:
+        return 1
+    if c0 >= 224 and c0 <= 239:
+        return 2
+    if c0 >= 240 and c0 <= 244:
+        return 3
+    return -1
+
+
 def _pct(s: String, plus: Bool) raises -> String:
-    """URL decoding of %XX (and + as a space in a query), as Starlette does. Only ASCII escapes are decoded;
-    an escaped byte >= 0x80 (a percent-encoded UTF-8 character) is not supported and raises."""
+    """URL decoding of %XX (and + as a space in a query) into UTF-8 text, as Starlette does. Invalid UTF-8
+    (which Starlette replaces with U+FFFD) is not supported and raises."""
     var b = s.as_bytes()
-    var out = String("")
+    var bs = List[Int]()
     var i = 0
     while i < len(b):
         var c = Int(b[i])
         if c == 37 and i + 2 < len(b) and _hexv(Int(b[i + 1])) >= 0 and _hexv(Int(b[i + 2])) >= 0:
-            var v = _hexv(Int(b[i + 1])) * 16 + _hexv(Int(b[i + 2]))
-            if v >= 128:
-                raise Error("percent-encoded non-ASCII is not supported")
-            out += chr(v)
+            bs.append(_hexv(Int(b[i + 1])) * 16 + _hexv(Int(b[i + 2])))
             i += 3
             continue
-        if plus and c == 43:
-            out += " "
-        else:
-            out += _slice(s, i, i + 1)
+        bs.append(32 if plus and c == 43 else c)
         i += 1
+    var out = String("")
+    var k = 0
+    while k < len(bs):
+        var c0 = bs[k]
+        var n = _u8more(c0)
+        if n < 0:
+            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+        var cp = c0 if n == 0 else (c0 - 192 if n == 1 else (c0 - 224 if n == 2 else c0 - 240))
+        if k + n >= len(bs):
+            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+        for j in range(1, n + 1):
+            var cc = bs[k + j]
+            if cc < 128 or cc > 191:
+                raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+            cp = cp * 64 + (cc - 128)
+        if (n == 2 and (cp < 2048 or (cp >= 55296 and cp <= 57343))) or (n == 3 and (cp < 65536 or cp > 1114111)):
+            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+        out += chr(cp)
+        k += n + 1
     return out
 
 
