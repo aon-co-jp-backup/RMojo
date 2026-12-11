@@ -462,6 +462,145 @@ def _jcanon(s: String) raises -> String:
     return out[0]
 
 
+def _nobom(s: String) -> String:
+    var b = s.as_bytes()
+    if len(b) >= 3 and Int(b[0]) == 239 and Int(b[1]) == 187 and Int(b[2]) == 191:
+        return String(s[byte=3:len(b)])
+    return s
+
+
+def _jval(s: String, i: Int, mut err: List[String]) -> Int:
+    """Scan one value as Python's json does: end index, or -1 with err[0] set, or -2 when no value starts at i."""
+    var b = s.as_bytes()
+    var n = len(b)
+    if i >= n:
+        return -2
+    var c = Int(b[i])
+    if c == 34:
+        return _jstr(s, i, err)
+    if c == 123 or c == 91:
+        var close = 125 if c == 123 else 93
+        var j = _jskip(s, i + 1)
+        if j < n and Int(b[j]) == close:
+            return j + 1
+        while True:
+            if c == 123:
+                if j >= n or Int(b[j]) != 34:
+                    return _jfail(s, j, "Expecting property name enclosed in double quotes", err)
+                j = _jstr(s, j, err)
+                if j < 0:
+                    return -1
+                j = _jskip(s, j)
+                if j >= n or Int(b[j]) != 58:
+                    return _jfail(s, j, "Expecting ':' delimiter", err)
+                j = _jskip(s, j + 1)
+            var e = _jval(s, j, err)
+            if e == -2:
+                return _jfail(s, j, "Expecting value", err)
+            if e < 0:
+                return -1
+            j = _jskip(s, e)
+            if j < n and Int(b[j]) == close:
+                return j + 1
+            if j >= n or Int(b[j]) != 44:
+                return _jfail(s, j, "Expecting ',' delimiter", err)
+            j = _jskip(s, j + 1)
+    for word in ["null", "true", "false", "NaN", "Infinity", "-Infinity"]:
+        var w = word.as_bytes()
+        var m = 0
+        while m < len(w) and i + m < n and b[i + m] == w[m]:
+            m += 1
+        if m == len(w):
+            return i + m
+    var e = i + 1 if c == 45 else i
+    if e >= n or Int(b[e]) < 48 or Int(b[e]) > 57:
+        return -2
+    if Int(b[e]) == 48:
+        e += 1
+    else:
+        e = _jdigits(s, e)
+    if e + 1 < n and Int(b[e]) == 46 and _jdigits(s, e + 1) > e + 1:
+        e = _jdigits(s, e + 1)
+    if e + 1 < n and (Int(b[e]) == 101 or Int(b[e]) == 69):
+        var k = e + 2 if Int(b[e + 1]) == 43 or Int(b[e + 1]) == 45 else e + 1
+        if _jdigits(s, k) > k:
+            e = _jdigits(s, k)
+    return e
+
+
+def _jdigits(s: String, i0: Int) -> Int:
+    var b = s.as_bytes()
+    var i = i0
+    while i < len(b) and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+        i += 1
+    return i
+
+
+def _jfail(s: String, at: Int, msg: String, mut err: List[String]) -> Int:
+    """Record "POS MSG"; POS counts characters, not bytes."""
+    var b = s.as_bytes()
+    var pos = 0
+    for k in range(min(at, len(b))):
+        if Int(b[k]) < 128 or Int(b[k]) >= 192:
+            pos += 1
+    err[0] = String(pos) + " " + msg
+    return -1
+
+
+def _jstr(s: String, i0: Int, mut err: List[String]) -> Int:
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = i0 + 1
+    while i < n:
+        var c = Int(b[i])
+        if c == 34:
+            return i + 1
+        if c < 32:
+            return _jfail(s, i, "Invalid control character at", err)
+        if c != 92:
+            i += 1
+            continue
+        if i + 1 >= n:
+            break
+        var e = Int(b[i + 1])
+        if e == 117:
+            if i + 6 >= n or _hex4(s, i + 2) < 0:
+                return _jfail(s, i + 1, "Invalid \\uXXXX escape", err)
+            i += 6
+            continue
+        if e != 34 and e != 92 and e != 47 and e != 98 and e != 102 and e != 110 and e != 114 and e != 116:
+            return _jfail(s, i, "Invalid \\escape", err)
+        i += 2
+    return _jfail(s, i0, "Unterminated string starting at", err)
+
+
+def _jerr(s: String) -> String:
+    """"" when `s` is JSON that Python's json accepts, else "POS MSG" of its JSONDecodeError."""
+    var err = List[String]()
+    err.append(String(""))
+    var i = _jskip(s, 0)
+    var e = _jval(s, i, err)
+    if e == -2:
+        _ = _jfail(s, i, "Expecting value", err)
+    elif e >= 0 and _jskip(s, e) != s.byte_length():
+        _ = _jfail(s, _jskip(s, e), "Extra data", err)
+    return err[0]
+
+
+def _jerrs(je: String) raises -> String:
+    var sp = _find(je, " ", 0)
+    var msg = _slice(je, sp + 1, je.byte_length())
+    var out = String("[{\"type\":\"json_invalid\",\"loc\":[\"body\",") + _slice(je, 0, sp)
+    out += "],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":"
+    # the messages hold no quotes; only the backslashes need escaping
+    out += "\"" + msg.replace("\\", "\\\\") + "\"}}]"
+    return out
+
+
+def _jbad(je: String) raises -> String:
+    return String("422 {\"detail\":") + _jerrs(je) + "}"
+
+
 def _jisobj(raw: String) -> Bool:
     return raw.byte_length() > 0 and _slice(raw, 0, 1) == "{"
 
@@ -926,7 +1065,8 @@ def h_batch(b__name: String, b__nums: List[Int], b__tags: List[String]) raises -
     return String("200 ") + String("{") + String("\"name\":") + _js(b__name) + String(",") + String("\"count\":") + String(len(b__nums)) + String(",") + String("\"total\":") + String(total) + String(",") + String("\"tags\":") + _jls(b__tags) + String(",") + String("\"joined\":") + _js(joined) + String(",") + String("\"evens\":") + _jli(evens) + String(",") + String("\"nums\":") + _jli(b__nums) + String("}")
 
 
-def _handle0(method: String, target: String, body: String) raises -> String:
+def _handle0(method: String, target: String, raw_body: String) raises -> String:
+    var body = _nobom(raw_body)
     var qi = _find(target, "?", 0)
     var path = target if qi < 0 else _slice(target, 0, qi)
     var segs = _split_path(path)
@@ -934,8 +1074,10 @@ def _handle0(method: String, target: String, body: String) raises -> String:
     if len(segs) == 1 and segs[0] == "batch":
         path_matched = True
         if method == "POST":
-            if body.byte_length() > 0 and _jcanon(body) == "!invalid":
-                return String("422 !json_invalid")
+            if raw_body.byte_length() > 0:
+                var je = _jerr(body)
+                if je.byte_length() > 0:
+                    return _jbad(je)
             var berrs = List[String]()
             var errs = List[String]()
             var bok = True
@@ -1002,9 +1144,9 @@ def _handle0(method: String, target: String, body: String) raises -> String:
     return String("404 {\"detail\":\"Not Found\"}")
 
 
-def handle(method: String, target: String, body: String) raises -> String:
+def handle(method: String, target: String, raw_body: String) raises -> String:
     try:
-        return _handle0(method, target, body)
+        return _handle0(method, target, raw_body)
     except _e:
         var m = String(_e)
         if m == "!500":

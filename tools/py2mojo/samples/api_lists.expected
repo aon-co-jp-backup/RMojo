@@ -11,4 +11,4 @@ POST /batch {"name": "strlist", "nums": "123", "tags": []} 422 {"detail":[{"type
 POST /batch {"name": "objlist", "nums": {"a": 1}, "tags": []} 422 {"detail":[{"type":"list_type","loc":["body","nums"],"msg":"Input should be a valid list","input":{"a":1}}]}
 POST /batch {"name": "nulllist", "nums": null, "tags": []} 422 {"detail":[{"type":"list_type","loc":["body","nums"],"msg":"Input should be a valid list","input":null}]}
 POST /batch {"name": "miss", "tags": []} 422 {"detail":[{"type":"missing","loc":["body","nums"],"msg":"Field required","input":{"name":"miss","tags":[]}}]}
-POST /batch {"name": "trail", "nums": [1,], "tags": []} 422 !json_invalid
+POST /batch {"name": "trail", "nums": [1,], "tags": []} 422 {"detail":[{"type":"json_invalid","loc":["body",29],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}

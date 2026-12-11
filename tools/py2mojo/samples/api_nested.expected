@@ -9,5 +9,5 @@ POST /users {"name": "arrhome", "age": 1, "home": [1]} 422 {"detail":[{"type":"m
 POST /users {"name": "nogeo", "age": 1, "home": {"city": "x"}} 422 {"detail":[{"type":"missing","loc":["body","home","geo"],"msg":"Field required","input":{"city":"x"}}]}
 POST /users {"name": "badlat", "age": 1, "home": {"city": "x", "geo": {"lat": "n"}}} 422 {"detail":[{"type":"float_parsing","loc":["body","home","geo","lat"],"msg":"Input should be a valid number, unable to parse string as a number","input":"n"}]}
 POST /users {"name": "nocity", "age": 1, "home": {"geo": {"lat": 2}}} 422 {"detail":[{"type":"missing","loc":["body","home","city"],"msg":"Field required","input":{"geo":{"lat":2}}}]}
-POST /users {"name": "broken", "age": 1, "home": {"city": "x", "geo": {"lat": 2} 422 !json_invalid
+POST /users {"name": "broken", "age": 1, "home": {"city": "x", "geo": {"lat": 2} 422 {"detail":[{"type":"json_invalid","loc":["body",68],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting ',' delimiter"}}]}
 GET /users 405 {"detail":"Method Not Allowed"}

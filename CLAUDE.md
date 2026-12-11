@@ -696,3 +696,8 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 日本語: fastapi2mojo で、\u 表記のキーを認識し、重複キーは最初の位置・最後の値にした(本物の FastAPI と同じ)。見本 api_dupkey を追加。実測: 全39本が実 Mojo と RMojo(release を作り直し)の両方で一致、変換器テスト13件成功。次: json_invalid の文言、2^53 を超える整数。
 English: fastapi2mojo matches escaped keys and keeps duplicate keys at their first position with the last value, like FastAPI (api_dupkey). Measured: all 39 samples match on both real Mojo and a rebuilt RMojo; 13 converter tests pass. Next: json_invalid wording, ints above 2^53.
 再開 / Resume: aon-co-jp/RMojo の PORTING.md 末尾の「次」を確認なしで進める。実測してから完了、秘密は書かない、新RESTなし、返答は日本語のみ。 / Continue the next items at the end of RMojo PORTING.md; verify before done.
+
+## 2026-12-12 追記: json_invalid の詳細(エラー文と文字位置) / json_invalid detail
+日本語: fastapi2mojo が、壊れた JSON の 422 を本物の FastAPI と同じ詳細(Python json のエラー文と文字位置、BOM 付きも)で返す。見本 api_badjson(25件)を追加。実測: 実 Mojo で全40本一致、RMojo(rmojo run)も40本一致、単体13件成功。未確認: 2^53 超の整数。
+English: fastapi2mojo now answers malformed JSON with FastAPI's exact 422 detail (Python json message and character position, BOM handled); sample api_badjson (25 requests) added. Measured: 40/40 match on real Mojo and on RMojo, 13 unit tests pass. Unverified: integers above 2^53.
+再開 / Resume: aon-co-jp/RMojo の PORTING.md 末尾を読み、2^53 超の整数や他言語変換を確認なしで進める。実測してから完了、秘密なし、新RESTなし、日本語のみ。

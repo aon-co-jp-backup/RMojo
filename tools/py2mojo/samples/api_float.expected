@@ -7,7 +7,7 @@ POST /orders {"item": "q", "price": "7.25"} 200 {"item":"q","subtotal":7.25,"tax
 POST /orders {"item": "neg", "price": -1.0} 400 {"detail":"negative price"}
 POST /orders {"item": "z", "price": -0.0} 200 {"item":"z","subtotal":-0.0,"tax":-0.0,"total":-0.0,"half":-0.0}
 POST /orders {"item": "bad", "price": "abc"} 422 {"detail":[{"type":"float_parsing","loc":["body","price"],"msg":"Input should be a valid number, unable to parse string as a number","input":"abc"}]}
-POST /orders {"item": "bad2", "price": 1.} 422 !json_invalid
+POST /orders {"item": "bad2", "price": 1.} 422 {"detail":[{"type":"json_invalid","loc":["body",27],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting ',' delimiter"}}]}
 POST /orders {"item": "bad3", "price": [1.5]} 422 {"detail":[{"type":"float_type","loc":["body","price"],"msg":"Input should be a valid number","input":[1.5]}]}
 POST /orders {"item": "miss"} 422 {"detail":[{"type":"missing","loc":["body","price"],"msg":"Field required","input":{"item":"miss"}}]}
 POST /orders {"item": "nul", "price": null} 422 {"detail":[{"type":"float_type","loc":["body","price"],"msg":"Input should be a valid number","input":null}]}

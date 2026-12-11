@@ -36,8 +36,7 @@ for req in mod.REQUESTS:
     else:
         r = client.request(method, target, headers=headers)
     # 422 bodies (FastAPI's validation details) are compared only for apps without body models
-    # malformed JSON: Python's json error message and position are not reproduced, only the kind
-    body = " !json_invalid" if '"json_invalid"' in r.text else " " + r.text
+    body = " " + r.text
     shown = "%s %s" % (method, target) + (" " + sent if sent else "") + "".join(" [%s: %s]" % kv for kv in hd.items())
     print("%s %d%s" % (shown, r.status_code, body))
 if "rfastapi.accelerate" in src:
