@@ -105,8 +105,8 @@ def _u8more(c0: Int) -> Int:
 
 
 def _pct(s: String, plus: Bool) raises -> String:
-    """URL decoding of %XX (and + as a space in a query) into UTF-8 text, as Starlette does. Invalid UTF-8
-    (which Starlette replaces with U+FFFD) is not supported and raises."""
+    """URL decoding of %XX (and + as a space in a query) into UTF-8 text, as Starlette does (urllib's unquote:
+    invalid UTF-8 becomes U+FFFD by CPython's maximal-subpart rule)."""
     var b = s.as_bytes()
     var bs = List[Int]()
     var i = 0
@@ -124,17 +124,26 @@ def _pct(s: String, plus: Bool) raises -> String:
         var c0 = bs[k]
         var n = _u8more(c0)
         if n < 0:
-            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+            out += chr(65533)  # Python's errors="replace": one U+FFFD per byte that cannot start a character
+            k += 1
+            continue
         var cp = c0 if n == 0 else (c0 - 192 if n == 1 else (c0 - 224 if n == 2 else c0 - 240))
-        if k + n >= len(bs):
-            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+        var got = 0
         for j in range(1, n + 1):
+            if k + j >= len(bs):
+                break
             var cc = bs[k + j]
-            if cc < 128 or cc > 191:
-                raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+            # the second byte's range depends on the lead (no overlongs, surrogates or > U+10FFFF)
+            var lo = 160 if (j == 1 and c0 == 224) else (144 if (j == 1 and c0 == 240) else 128)
+            var hi = 159 if (j == 1 and c0 == 237) else (143 if (j == 1 and c0 == 244) else 191)
+            if cc < lo or cc > hi:
+                break
             cp = cp * 64 + (cc - 128)
-        if (n == 2 and (cp < 2048 or (cp >= 55296 and cp <= 57343))) or (n == 3 and (cp < 65536 or cp > 1114111)):
-            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+            got += 1
+        if got < n:
+            out += chr(65533)  # the maximal valid prefix becomes one U+FFFD, as CPython does
+            k += got + 1
+            continue
         out += chr(cp)
         k += n + 1
     return out

@@ -1,0 +1,35 @@
+open conn:main
+audit start anon
+handler conn:main anon 1
+audit end anon
+close conn:main
+committed conn:main
+GET /rows 200 {"conn":"conn:main","who":"anon","n":1,"page":1}
+open conn:logs
+audit start amy
+handler conn:logs amy 2
+audit end amy
+close conn:logs
+committed conn:logs
+GET /rows?name=logs&user=amy&n=2 200 {"conn":"conn:logs","who":"amy","n":2,"page":1}
+open conn:main
+audit start anon
+handler conn:main anon 1
+close conn:main
+GET /rows?page=0 400 {"detail":"bad page"}
+open conn:main
+audit start anon
+close conn:main
+GET /rows?n=9 429 {"detail":"too many"}
+open conn:main
+audit start anon
+close conn:main
+GET /rows?page=x 422
+open conn:main
+audit start anon
+close conn:main
+GET /rows?n=x 422
+open conn:x
+close conn:x
+committed conn:x
+GET /plain?name=x 200 "conn:x"

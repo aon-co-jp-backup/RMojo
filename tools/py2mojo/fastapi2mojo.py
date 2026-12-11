@@ -134,8 +134,8 @@ def _u8more(c0: Int) -> Int:
 
 
 def _pct(s: String, plus: Bool) raises -> String:
-    """URL decoding of %XX (and + as a space in a query) into UTF-8 text, as Starlette does. Invalid UTF-8
-    (which Starlette replaces with U+FFFD) is not supported and raises."""
+    """URL decoding of %XX (and + as a space in a query) into UTF-8 text, as Starlette does (urllib's unquote:
+    invalid UTF-8 becomes U+FFFD by CPython's maximal-subpart rule)."""
     var b = s.as_bytes()
     var bs = List[Int]()
     var i = 0
@@ -153,17 +153,26 @@ def _pct(s: String, plus: Bool) raises -> String:
         var c0 = bs[k]
         var n = _u8more(c0)
         if n < 0:
-            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+            out += chr(65533)  # Python's errors="replace": one U+FFFD per byte that cannot start a character
+            k += 1
+            continue
         var cp = c0 if n == 0 else (c0 - 192 if n == 1 else (c0 - 224 if n == 2 else c0 - 240))
-        if k + n >= len(bs):
-            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+        var got = 0
         for j in range(1, n + 1):
+            if k + j >= len(bs):
+                break
             var cc = bs[k + j]
-            if cc < 128 or cc > 191:
-                raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+            # the second byte's range depends on the lead (no overlongs, surrogates or > U+10FFFF)
+            var lo = 160 if (j == 1 and c0 == 224) else (144 if (j == 1 and c0 == 240) else 128)
+            var hi = 159 if (j == 1 and c0 == 237) else (143 if (j == 1 and c0 == 244) else 191)
+            if cc < lo or cc > hi:
+                break
             cp = cp * 64 + (cc - 128)
-        if (n == 2 and (cp < 2048 or (cp >= 55296 and cp <= 57343))) or (n == 3 and (cp < 65536 or cp > 1114111)):
-            raise Error("invalid UTF-8 in a percent-encoded value is not supported")
+            got += 1
+        if got < n:
+            out += chr(65533)  # the maximal valid prefix becomes one U+FFFD, as CPython does
+            k += got + 1
+            continue
         out += chr(cp)
         k += n + 1
     return out
@@ -796,7 +805,8 @@ class RouteConv(Conv):
                 raise Unsupported("exception handler status_code must be an int")
             self.emit(ind, "return String(%s) + String(\" \") + %s" % (ctxt, self.json_value(kw["content"], env)))
             return
-        if getattr(self, "in_dep", False) and isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) \
+        if (getattr(self, "in_dep", False) or (self.in_handler and getattr(self, "raise_http", False))) \
+                and isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) \
                 and isinstance(s.exc.func, ast.Name) and s.exc.func.id == "HTTPException":
             # a dependency stops the request: the router turns this marker back into the response
             self.emit(ind, 'raise Error(String("!http ") + %s)' % self.http_exc(s, env))
@@ -830,6 +840,9 @@ def source_of(d, t, where):
     if d is not None and not (isinstance(d, ast.Constant) and type(d.value).__name__ == t):
         raise Unsupported("default of %s" % where)
     return None, d
+
+
+CLEANUP_NAMES = {"print", "str", "len", "int", "float", "abs", "min", "max", "round", "True", "False", "None"}
 
 
 def scalar_arg(conv, name, var, t, kind, d, segs, fail):
@@ -875,12 +888,14 @@ def route_of(fn):
 def convert(src):
     tree = ast.parse(src)
     funcs, routes, plain, requests, models = {}, [], [], None, {}
-    excs, exc_handlers, http_handlers, http_alias = {}, {}, {}, None  # exception class -> parent (None: Exception); class -> handler FunctionDef
+    excs, exc_handlers, http_handlers, http_alias, rve_handler = {}, {}, {}, None, None  # exception class -> parent (None: Exception); class -> handler FunctionDef
     for s in tree.body:
         if isinstance(s, (ast.Import, ast.ImportFrom)):
             mod = s.module if isinstance(s, ast.ImportFrom) else None
             names = {a.name for a in s.names}
             if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException", "Depends", "Request", "Header", "Cookie"}:
+                continue
+            if mod == "fastapi.exceptions" and names <= {"RequestValidationError"}:
                 continue
             if mod == "starlette.exceptions" and len(s.names) == 1 and s.names[0].name == "HTTPException" \
                     and s.names[0].asname:
@@ -947,6 +962,10 @@ def convert(src):
                 and ast.unparse(s.decorator_list[0].func) == "app.exception_handler":
             d = s.decorator_list[0]
             if len(d.args) == 1 and not d.keywords and isinstance(d.args[0], ast.Name) \
+                    and d.args[0].id == "RequestValidationError" and rve_handler is None:
+                rve_handler = s
+                continue
+            if len(d.args) == 1 and not d.keywords and isinstance(d.args[0], ast.Name) \
                     and d.args[0].id in ("HTTPException", http_alias) and d.args[0].id not in http_handlers:
                 http_handlers[d.args[0].id] = s
                 continue
@@ -983,6 +1002,7 @@ def convert(src):
         raise Unsupported("Depends on an unknown function %s" % sorted(dep_names - set(deps)))
     plain = [s for s in plain if s.name not in deps]
     dep_params = {}
+    cleanups = {}  # dependency -> {"finally"/"after": (FunctionDef, yielded name or None)}
     uses_headers = any(source_of(d, ann_type(a.annotation) if a.annotation is not None else None, a.arg)[0]
                        for _r, fn in routes
                        for a, d in zip(fn.args.args, [None] * (len(fn.args.args) - len(fn.args.defaults)) + list(fn.args.defaults))
@@ -993,10 +1013,24 @@ def convert(src):
             # `yield` dependency: the yielded value is the dependency's value. FastAPI runs the code after `yield`
             # once the response is done (outside what a route can observe here), so only a final `yield v` with
             # nothing after it is converted; `try/finally` cleanup and anything after the yield are refused
-            last = s.body[-1]
-            if len(ys) != 1 or not (isinstance(last, ast.Expr) and last.value is ys[0] and isinstance(ys[0], ast.Yield)
-                                    and ys[0].value is not None):
-                raise Unsupported("yield dependency %s: only one final `yield value` (no cleanup after it)" % s.name)
+            # forms: `...; yield v; AFTER` and `...; try: yield v / finally: FIN; AFTER`. FastAPI throws an
+            # exception (HTTPException, validation error, ...) into the generator: then only FIN runs; on success
+            # FIN then AFTER run, before the response reaches the client (TestClient)
+            pos = None
+            fin = []
+            for k_, st in enumerate(s.body):
+                if isinstance(st, ast.Expr) and st.value is ys[0]:
+                    pos = k_
+                elif isinstance(st, ast.Try) and len(st.body) == 1 and isinstance(st.body[0], ast.Expr) \
+                        and st.body[0].value is ys[0] and not st.handlers and not st.orelse and st.finalbody:
+                    pos, fin = k_, st.finalbody
+            if len(ys) != 1 or pos is None or not isinstance(ys[0], ast.Yield) or ys[0].value is None:
+                raise Unsupported("yield dependency %s: one `yield value` at the top level or alone in try/finally"
+                                  % s.name)
+            after = s.body[pos + 1:]
+            ynode = ys[0].value
+            s.body = s.body[:pos] + [ast.Expr(value=ynode)]  # the last statement is replaced by `return` below
+            ys_last = True
             r = s.returns
             ok = isinstance(r, ast.Subscript) and isinstance(r.value, ast.Name) and r.value.id in ("Iterator", "Generator")
             if not ok:
@@ -1006,8 +1040,30 @@ def convert(src):
                                                   and all(ast.unparse(e) == "None" for e in r.slice.elts[1:])):
                 raise Unsupported("yield dependency %s: Generator[T, None, None] only" % s.name)
             s.returns = inner
-            s.body[-1] = ast.Return(value=ys[0].value)
+            s.body[-1] = ast.Return(value=ynode)
             ast.fix_missing_locations(s)
+            if fin or after:
+                pnames_ = [x.arg for x in s.args.args]
+                yname = ynode.id if isinstance(ynode, ast.Name) and ynode.id not in pnames_ else None
+                for part, nm in ((fin, "finally"), (after, "after")):
+                    if not part:
+                        continue
+                    stored = {n.id for b in part for n in ast.walk(b) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+                    for b in part:
+                        for n in ast.walk(b):
+                            if isinstance(n, (ast.Raise, ast.Return, ast.Yield, ast.Try)):
+                                raise Unsupported("cleanup of %s: no raise/return/try" % s.name)
+                            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in pnames_ \
+                                    and n.id != yname and n.id not in stored and n.id not in CLEANUP_NAMES \
+                                    and n.id not in [p_.name for p_ in plain]:
+                                raise Unsupported("cleanup of %s uses %s (only its parameters and the yielded name)"
+                                                  % (s.name, n.id))
+                    cargs = list(s.args.args) + ([ast.arg(arg=yname, annotation=s.returns)] if yname else [])
+                    fd = ast.FunctionDef(name="%s__%s" % (s.name, nm), args=ast.arguments(
+                        posonlyargs=[], args=cargs, vararg=None, kwonlyargs=[], kw_defaults=[], kwarg=None, defaults=[]),
+                        body=part, decorator_list=[], returns=None, type_params=[])
+                    ast.fix_missing_locations(fd)
+                    cleanups.setdefault(s.name, {})[nm] = (fd, yname)
         a = s.args
         if a.vararg or a.kwarg or a.kwonlyargs or s.decorator_list:
             raise Unsupported("dependency shape of %s" % s.name)
@@ -1053,6 +1109,12 @@ def convert(src):
         s.args.defaults = []  # the router passes every value
         emit_function(conv, s)
     conv.in_dep = False
+    for dn, parts in cleanups.items():
+        for nm, (fd, yname) in parts.items():
+            funcs[fd.name] = (funcs[dn][0] + ([funcs[dn][1]] if yname else []), None)
+            emit_function(conv, fd)
+    conv.raise_http = bool(cleanups)
+    raise_errs = bool(excs) or bool(cleanups)
     fa_h = http_handlers.get("HTTPException") or http_handlers.get(http_alias)
     st_h = http_handlers.get(http_alias)
     for cname, h in http_handlers.items():
@@ -1092,6 +1154,25 @@ def convert(src):
         conv.in_exc_handler = False
         conv.emit(0, "")
         conv.emit(0, "")
+    if rve_handler is not None:
+        h = rve_handler
+        a = h.args
+        if len(a.args) != 2 or a.defaults or a.vararg or a.kwarg or a.kwonlyargs \
+                or ast.unparse(a.args[0].annotation or ast.Constant(None)) != "Request" \
+                or ast.unparse(a.args[1].annotation or ast.Constant(None)) != "RequestValidationError":
+            raise Unsupported("exception handler %s must be (request: Request, exc: RequestValidationError)" % h.name)
+        # the validation details (exc.errors()) are not reproduced, so the handler may not look at exc or request
+        if any(isinstance(n, ast.Name) and n.id in (a.args[0].arg, a.args[1].arg) for b in h.body for n in ast.walk(b)):
+            raise Unsupported("RequestValidationError handler %s may not use request/exc (errors() is not reproduced)"
+                              % h.name)
+        conv.emit(0, "def x_%s() raises -> String:" % h.name)
+        conv.in_exc_handler = True
+        conv.ret = "str"
+        conv.params = set()
+        conv.body(h.body, {}, 1)
+        conv.in_exc_handler = False
+        conv.emit(0, "")
+        conv.emit(0, "")
     for cname, h in exc_handlers.items():
         a = h.args
         if len(a.args) != 2 or a.defaults or a.vararg or a.kwarg or a.kwonlyargs \
@@ -1126,7 +1207,7 @@ def convert(src):
         conv.in_exc_handler = False
         conv.emit(0, "")
         conv.emit(0, "")
-    if excs:
+    if raise_errs:
         # Starlette looks the handler up along the exception's MRO; with none, the error propagates
         conv.emit(0, "def _route_err(m: String) raises -> String:")
         conv.emit(1, "if _slice(m, 0, 6) == \"!http \":")
@@ -1219,6 +1300,8 @@ def convert(src):
         conv.emit(2, "path_matched = True")
         conv.emit(2, "if method == %s:" % q(method))
         call = []
+        started = []
+        L0 = len(conv.lines)
         # FastAPI solves dependencies first: each one validates its own parameters and, when they are valid,
         # runs (an HTTPException from it is the response); errors are collected and answered as one 422 later
         done = set()
@@ -1233,13 +1316,18 @@ def convert(src):
                                 segs, "ok_%s = False" % d) for x, xt, xd, xk in dep_params[d]]
             zero = {"int": "0", "float": "0.0", "str": 'String("")', "bool": "False"}[t]
             conv.emit(3, "var dv_%s = %s" % (d, zero))
+            if d in cleanups:
+                conv.emit(3, "var started_%s = False" % d)
+                started.append((d, dargs))
             conv.emit(3, "if not ok_%s:" % d)
             conv.emit(4, "bad = True")
             conv.emit(3, "else:")
             conv.emit(4, "try:")
             conv.emit(5, "dv_%s = %s(%s)" % (d, d, ", ".join(dargs)))
+            if d in cleanups:
+                conv.emit(5, "started_%s = True" % d)
             conv.emit(4, "except _e:")
-            if excs:
+            if raise_errs:
                 conv.emit(5, "return _route_err(String(_e))")
             else:
                 conv.emit(5, "var m = String(_e)")
@@ -1321,13 +1409,36 @@ def convert(src):
                 call.append("dv_%s" % d)
                 continue
             call.append(scalar_arg(conv, name, name, t, kind, d, segs, 'return String("422")'))
-        if excs:
+        if raise_errs:
             conv.emit(3, "try:")
             conv.emit(4, "return %s(%s)" % (hname, ", ".join(call)))
             conv.emit(3, "except _e:")
             conv.emit(4, "return _route_err(String(_e))")
         else:
             conv.emit(3, "return %s(%s)" % (hname, ", ".join(call)))
+        if started:
+            # run the cleanups of the yield dependencies that started, newest first, before every return:
+            # `finally` always, the code after `yield` only when the route function itself returned normally
+            new = conv.lines[:L0]
+            for ln in conv.lines[L0:]:
+                m_ = re.match(r"^(\s*)return (.*)$", ln)
+                if not m_:
+                    new.append(ln)
+                    continue
+                ind_, ex_ = m_.group(1), m_.group(2)
+                ok_ = ex_.startswith(hname + "(")
+                conv.ret_n = getattr(conv, "ret_n", 0) + 1
+                rv = "_res%d" % conv.ret_n
+                new.append("%svar %s = %s" % (ind_, rv, ex_))
+                for d, dargs in reversed(started):
+                    yn = [y for _f, y in cleanups[d].values()][0]
+                    cargs = ", ".join(dargs + (["dv_%s" % d] if yn else []))
+                    for nm in (("finally", "after") if ok_ else ("finally",)):
+                        if nm in cleanups[d]:
+                            new.append("%sif started_%s:" % (ind_, d))
+                            new.append("%s    %s__%s(%s)" % (ind_, d, nm, cargs))
+                new.append("%sreturn %s" % (ind_, rv))
+            conv.lines[:] = new
     conv.emit(1, "if path_matched:")
     if st_h:
         # routing raises Starlette's HTTPException, which only a handler for that class sees
@@ -1349,6 +1460,10 @@ def convert(src):
     for name in sorted(conv.need, reverse=True):  # py2mojo runtime helpers used by handler bodies
         conv.lines[1:1] = [""] + PY_HELPERS[name].split("\n") + [""]
     out = "\n".join(conv.lines).rstrip() + "\n"
+    if rve_handler is not None:
+        # every 422 the router answers is FastAPI's RequestValidationError (parameters and bodies alike)
+        out = out.replace('return String("422")', "return x_%s()" % rve_handler.name)
+        out = re.sub(r'(var _res\d+ = )String\("422"\)', lambda m_: m_.group(1) + "x_%s()" % rve_handler.name, out)
     if "__DICT_LITERAL__" in out:
         raise Unsupported("dict literal outside a plain assignment")
     return out

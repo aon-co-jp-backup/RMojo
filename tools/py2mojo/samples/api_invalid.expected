@@ -1,0 +1,8 @@
+GET /n/3 200 {"x":3,"flag":false}
+GET /n/x 400 {"error":"invalid request","code":400}
+GET /n/3?flag=maybe 400 {"error":"invalid request","code":400}
+POST /items {"name": "pen", "price": 3} 200 {"name":"pen","price":3,"size":10}
+POST /items {"name": "pen"} 400 {"error":"invalid request","code":400}
+POST /items {"name": "pen", "price": 3 400 {"error":"invalid request","code":400}
+POST /items?limit=x {"name": "pen", "price": 3} 400 {"error":"invalid request","code":400}
+GET /missing 404 {"detail":"Not Found"}
