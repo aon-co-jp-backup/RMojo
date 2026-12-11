@@ -747,3 +747,15 @@ Situação: uma linguagem que busca compatibilidade com Mojo: sintaxe Python por
 - **Refused**: using `exc.detail` other than as a dict value (comparing, concatenating, ...; it holds JSON text, so the meaning would change), `str(exc)`, and any use of `request`.
 - **Measured**: **all 32 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_httpexc` (8 requests) and `api_httpexc2` (4 requests), compared with the real FastAPI 0.166.0 output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests added). RMojo itself is unchanged.
 - Next: `yield` dependencies.
+
+## 2026-12-11 追記(35): `yield` の依存性 / `yield` dependencies
+**日本語**:
+- `fastapi2mojo.py`: `def d(...) -> Iterator[T]`(`collections.abc`/`typing`)または `-> Generator[T, None, None]` で、**最後の文が `yield 値` 1つ**の依存性に対応。`yield` の値が依存性の値になり、その前の `raise HTTPException` も通常の依存性と同じく応答になる。
+- **拒否(正直な限界)**: `yield` の後の処理(`try/finally` での後片付けを含む)。FastAPI は後片付けを応答の後に実行し、ここで比べている応答には現れないため、その意味(資源の解放など)を Mojo 側で守る形がまだ無い。`yield` が2つ以上、`Iterator`/`Generator` 以外の注釈も拒否。
+- **実測**: 見本 `api_deps` に `yield` の依存性2つ(`Iterator[str]` で 423 を返す形、`Generator[int, None, None]`)と4要求を足し、**全32見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(本物の FastAPI 0.166.0 の出力と比較)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(拒否の試験を追加)。RMojo 本体は変更なし。
+- これで依頼の4項目(Header/Cookie、`%XX` の ASCII 以外、HTTPException ハンドラーの上書き、`yield` の依存性)を終えた。残り: `yield` の後片付け、不正な UTF-8 の `%XX`(U+FFFD)、`RequestValidationError` のハンドラー、欄を持つ例外クラス。
+**English**:
+- `fastapi2mojo.py`: dependencies declared `-> Iterator[T]` (`collections.abc`/`typing`) or `-> Generator[T, None, None]` whose **last statement is a single `yield value`** are supported. The yielded value is the dependency's value, and a `raise HTTPException` before it becomes the response, as with ordinary dependencies.
+- **Refused (an honest limit)**: anything after the `yield`, including `try/finally` cleanup. FastAPI runs cleanup after the response, so it never shows in the responses compared here, and there is no Mojo-side form yet that keeps its meaning (releasing resources and so on). Several `yield`s and annotations other than `Iterator`/`Generator` are refused too.
+- **Measured**: the `api_deps` sample gained two `yield` dependencies (an `Iterator[str]` that can answer 423, and a `Generator[int, None, None]`) and 4 requests; **all 32 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo** (compared with the real FastAPI 0.166.0 output). `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests added). RMojo itself is unchanged.
+- This completes the four requested items (Header/Cookie, non-ASCII `%XX`, overriding the HTTPException handler, `yield` dependencies). Remaining: cleanup after `yield`, invalid UTF-8 in `%XX` (U+FFFD), a `RequestValidationError` handler, exception classes with fields.
