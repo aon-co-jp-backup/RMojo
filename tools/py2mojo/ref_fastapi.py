@@ -19,7 +19,7 @@ if "rfastapi" in src and importlib.util.find_spec("rfastapi") is None:
 spec = importlib.util.spec_from_file_location("app_under_test", path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-client = TestClient(mod.app)
+client = TestClient(mod.app, raise_server_exceptions=False)  # a 500 is a response too
 import pydantic  # noqa: E402
 has_models = any(isinstance(v, type) and issubclass(v, pydantic.BaseModel) and v is not pydantic.BaseModel
                  for v in vars(mod).values())
@@ -28,14 +28,16 @@ if "rfastapi.accelerate" in src:
     sys.stderr.write("rfastapi backend: %s\n" % rfastapi.backend())
 for req in mod.REQUESTS:
     method, target, sent, hd = (tuple(req) + ("", {})[len(req) - 2:])[:4]
-    headers = dict(hd)
+    # header values go out as raw UTF-8 bytes (httpx refuses non-ASCII str); Starlette reads them as latin-1
+    headers = {k: v.encode("utf-8") for k, v in hd.items()}
     if sent:
         headers["content-type"] = "application/json"
         r = client.request(method, target, content=sent.encode("utf-8"), headers=headers)
     else:
         r = client.request(method, target, headers=headers)
     # 422 bodies (FastAPI's validation details) are compared only for apps without body models
-    body = "" if r.status_code == 422 and has_models else " " + r.text
+    # malformed JSON: Python's json error message and position are not reproduced, only the kind
+    body = " !json_invalid" if '"json_invalid"' in r.text else " " + r.text
     shown = "%s %s" % (method, target) + (" " + sent if sent else "") + "".join(" [%s: %s]" % kv for kv in hd.items())
     print("%s %d%s" % (shown, r.status_code, body))
 if "rfastapi.accelerate" in src:

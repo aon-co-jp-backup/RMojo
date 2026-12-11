@@ -25,6 +25,7 @@ Handler bodies use the same subset as py2mojo.py.
 """
 import ast
 import copy
+import json
 import re
 import sys
 from pathlib import Path
@@ -47,9 +48,17 @@ def _slice(t: String, a0: Int, b0: Int) -> String:
 def _find(t: String, sub: String, start: Int) -> Int:
     var n = t.byte_length()
     var m = sub.byte_length()
+    var tb = t.as_bytes()
+    var sb = sub.as_bytes()
     var i = start
     while i + m <= n:
-        if _slice(t, i, i + m) == sub:
+        # compare bytes: a text slice may not end inside a UTF-8 character in Mojo
+        var hit = True
+        for j in range(m):
+            if tb[i + j] != sb[j]:
+                hit = False
+                break
+        if hit:
             return i
         i += 1
     return -1
@@ -227,7 +236,16 @@ def _hget(hs: String, name: String) -> String:
     if v < 0:
         return String("")
     var e = _find(hs, "\n", v)
-    return _slice(hs, v, e if e >= 0 else hs.byte_length())
+    return _latin1(_slice(hs, v, e if e >= 0 else hs.byte_length()))
+
+
+def _latin1(s: String) -> String:
+    """Starlette decodes header bytes as latin-1: every UTF-8 byte of a non-ASCII value becomes one character."""
+    var b = s.as_bytes()
+    var out = String("")
+    for i in range(len(b)):
+        out += chr(Int(b[i]))
+    return out
 
 
 def _strip(s: String) -> String:
@@ -345,13 +363,20 @@ def _jlb(xs: List[Bool]) -> String:
     return out + "]"
 
 
-def _jlf(xs: List[Float64]) -> String:
+def _jf(x: Float64) raises -> String:
+    """A float in JSON: Python's repr; inf/nan cannot be rendered (FastAPI answers 500)."""
+    if x != x or x > 1.7976931348623157e308 or x < -1.7976931348623157e308:
+        raise Error("!500")
+    return String(x)
+
+
+def _jlf(xs: List[Float64]) raises -> String:
     # Float64 prints like Python's repr, which is also what json.dumps writes
     var out = String("[")
     for i in range(len(xs)):
         if i > 0:
             out += ","
-        out += String(xs[i])
+        out += _jf(xs[i])
     return out + "]"
 
 
@@ -368,7 +393,9 @@ def _jls(xs: List[String]) -> String:
 def json_of(text, t):
     if t == "rawjson":  # exc.detail inside an HTTPException handler: already JSON text
         return text
-    if t in ("int", "float"):
+    if t == "float":
+        return "_jf(%s)" % text
+    if t == "int":
         return "String(%s)" % text
     if t == "str":
         return "_js(%s)" % text
@@ -386,6 +413,156 @@ def json_of(text, t):
 
 
 BODY_HELPERS = r'''
+def _jc(s: String, i0: Int, mut out: List[String]) raises -> Int:
+    """Validate the JSON value at i0 and append it to out[0] as Python's json.dumps would write it back
+    (compact, no ASCII escaping); non-finite numbers become chr(1). Returns the end, or -1 when malformed."""
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = _jskip(s, i0)
+    if i >= n:
+        return -1
+    var c = Int(b[i])
+    if c == 34:
+        var e = _jend(s, i)
+        if e < 0:
+            return -1
+        out[0] += _js(_junq(_slice(s, i, e)))
+        return e
+    if c == 123 or c == 91:
+        var close = 125 if c == 123 else 93
+        out[0] += "{" if c == 123 else "["
+        i = _jskip(s, i + 1)
+        if i < n and Int(b[i]) == close:
+            out[0] += "}" if c == 123 else "]"
+            return i + 1
+        var first = True
+        while True:
+            if not first:
+                out[0] += ","
+            first = False
+            if c == 123:
+                i = _jskip(s, i)
+                if i >= n or Int(b[i]) != 34:
+                    return -1
+                var ke = _jend(s, i)
+                if ke < 0:
+                    return -1
+                out[0] += _js(_junq(_slice(s, i, ke))) + ":"
+                i = _jskip(s, ke)
+                if i >= n or Int(b[i]) != 58:
+                    return -1
+                i += 1
+            i = _jc(s, i, out)
+            if i < 0:
+                return -1
+            i = _jskip(s, i)
+            if i < n and Int(b[i]) == 44:
+                i += 1
+                continue
+            if i < n and Int(b[i]) == close:
+                out[0] += "}" if c == 123 else "]"
+                return i + 1
+            return -1
+    var e = i
+    while e < n:
+        var d = Int(b[e])
+        if d == 44 or d == 125 or d == 93 or d == 58 or d == 32 or d == 9 or d == 10 or d == 13:
+            break
+        e += 1
+    var tok = _slice(s, i, e)
+    if tok == "true" or tok == "false" or tok == "null":
+        out[0] += tok
+    elif tok == "Infinity" or tok == "-Infinity" or tok == "NaN":
+        out[0] += chr(1)
+    elif _is_num(tok):
+        if _find(tok, ".", 0) >= 0 or _find(tok, "e", 0) >= 0 or _find(tok, "E", 0) >= 0:
+            var f = atof(tok)
+            if f != f or f > 1.7976931348623157e308 or f < -1.7976931348623157e308:
+                out[0] += chr(1)
+            else:
+                out[0] += String(f)
+        else:
+            out[0] += String("0") if tok == "-0" else tok
+    else:
+        return -1
+    return e
+
+
+def _jcanon(s: String) raises -> String:
+    """`s` as FastAPI writes a parsed JSON value back (error inputs), or "!invalid"."""
+    var out = List[String]()
+    out.append(String(""))
+    var e = _jc(s, 0, out)
+    if e < 0 or _jskip(s, e) != s.byte_length():
+        return String("!invalid")
+    return out[0]
+
+
+def _jisobj(raw: String) -> Bool:
+    return raw.byte_length() > 0 and _slice(raw, 0, 1) == "{"
+
+
+def _berr(typ: String, loc: String, msg: String, inp: String) raises -> String:
+    """One pydantic error object; an inf/nan input cannot be rendered, so FastAPI answers 500."""
+    if _find(inp, chr(1), 0) >= 0:
+        raise Error("!500")
+    return String("{\"type\":\"") + typ + "\",\"loc\":" + loc + ",\"msg\":\"" + msg + "\",\"input\":" + inp + "}"
+
+
+def _bshape(raw: String) -> String:
+    var c = _slice(raw, 0, 1)
+    if c == "n" or c == "[" or c == "{":
+        return String("type")
+    if c == "\"":
+        return String("str")
+    return String("num")
+
+
+def _bint(raw: String, loc: String) raises -> String:
+    if _lax_num(raw, True) != "!bad":
+        return String("")
+    var k = _bshape(raw)
+    if k == "type":
+        return _berr("int_type", loc, "Input should be a valid integer", _jcanon(raw))
+    if k == "str":
+        return _berr("int_parsing", loc, "Input should be a valid integer, unable to parse string as an integer", _jcanon(raw))
+    return _berr("int_from_float", loc, "Input should be a valid integer, got a number with a fractional part", _jcanon(raw))
+
+
+def _bfloat(raw: String, loc: String) raises -> String:
+    if _lax_num(raw, False) != "!bad":
+        return String("")
+    if _bshape(raw) == "type":
+        return _berr("float_type", loc, "Input should be a valid number", _jcanon(raw))
+    return _berr("float_parsing", loc, "Input should be a valid number, unable to parse string as a number", _jcanon(raw))
+
+
+def _bstr(raw: String, loc: String) raises -> String:
+    if _jisstr(raw):
+        return String("")
+    return _berr("string_type", loc, "Input should be a valid string", _jcanon(raw))
+
+
+def _bbool(raw: String, loc: String) raises -> String:
+    if _lax_bool(raw) != "!bad":
+        return String("")
+    var k = _bshape(raw)
+    if k == "num" and _is_num(raw) and not _is_int(raw):
+        # a number with a fractional part is not even tried as a boolean
+        var f = atof(raw)
+        if f != f or f > 9007199254740992.0 or f < -9007199254740992.0 or f != Float64(Int(f)):
+            k = String("type")
+    if k == "type":
+        return _berr("bool_type", loc, "Input should be a valid boolean", _jcanon(raw))
+    return _berr("bool_parsing", loc, "Input should be a valid boolean, unable to interpret input", _jcanon(raw))
+
+
+def _blist(raw: String, loc: String) raises -> String:
+    if _slice(raw, 0, 1) == "[":
+        return String("")
+    return _berr("list_type", loc, "Input should be a valid list", _jcanon(raw))
+
+
 def _jskip(s: String, i0: Int) -> Int:
     var b = s.as_bytes()
     var i = i0
@@ -534,6 +711,8 @@ def _lax_num(raw: String, want_int: Bool) raises -> String:
         return String("0")
     if _jisstr(raw):
         return _lax_text(_junq(raw), want_int)
+    if not want_int and (raw == "Infinity" or raw == "-Infinity" or raw == "NaN"):
+        return String("nan") if raw == "NaN" else (String("-inf") if raw == "-Infinity" else String("inf"))
     return _lax_fin(raw, want_int)
 
 
@@ -546,6 +725,21 @@ def _lax_text(t: String, want_int: Bool) raises -> String:
         a += 1
     while z > a and (Int(b[z - 1]) == 32 or Int(b[z - 1]) == 9 or Int(b[z - 1]) == 10 or Int(b[z - 1]) == 13):
         z -= 1
+    if not want_int:
+        var w = String("")
+        for k in range(a, z):
+            var c = Int(b[k])
+            if c >= 128:
+                break
+            if c != 95:
+                w += chr(c + 32) if c >= 65 and c <= 90 else chr(c)
+        var neg = w.startswith("-")
+        if w.startswith("-") or w.startswith("+"):
+            w = _slice(w, 1, w.byte_length())
+        if w == "inf" or w == "infinity":
+            return String("-inf") if neg else String("inf")
+        if w == "nan":
+            return String("nan")
     # an underscore is allowed only between two digits (as in Python's int()/float())
     var u = String("")
     for k in range(a, z):
@@ -613,7 +807,7 @@ def _lax_fin(u: String, want_int: Bool) raises -> String:
     if not want_int or _is_int(u):
         return u
     var f = atof(u)
-    if f != Float64(Int(f)) or f > 9007199254740992.0 or f < -9007199254740992.0:
+    if f != f or f > 9007199254740992.0 or f < -9007199254740992.0 or f != Float64(Int(f)):
         return String("!bad")
     return String(Int(f))
 
@@ -1253,7 +1447,7 @@ def convert(src):
     for s in plain:
         emit_function(conv, s)
     # without body models every 422 is a parameter error, which is reproduced in full (FastAPI's "detail" list)
-    errmode = not models
+    errmode = True
     conv.in_dep = True
     cap_types = {}
     for s in deps.values():
@@ -1361,8 +1555,6 @@ def convert(src):
         if any(isinstance(n, ast.Name) and n.id in (a.args[0].arg, ex) for b in body for n in ast.walk(b)):
             raise Unsupported("RequestValidationError handler %s: only exc.errors() as a content value may be used"
                               % h.name)
-        if not errmode and any(isinstance(n, ast.Name) and n.id == "exc__errors" for b in body for n in ast.walk(b)):
-            raise Unsupported("exc.errors() in an app with body models (body errors are not reproduced)")
         conv.emit(0, "def x_%s(%s) raises -> String:" % (h.name, "exc__errors: String" if errmode else ""))
         conv.in_exc_handler = True
         conv.ret = "str"
@@ -1521,6 +1713,12 @@ def convert(src):
         # FastAPI solves dependencies first: each one validates its own parameters and, when they are valid,
         # runs (an HTTPException from it is the response); errors are collected and answered as one 422 later
         done = set()
+        has_body = any(k == "body" for _n, _t, k, _d in params)
+        if has_body:
+            # malformed JSON: FastAPI stops before any other validation (its json_invalid details are not reproduced)
+            conv.emit(3, "if body.byte_length() > 0 and _jcanon(body) == \"!invalid\":")
+            conv.emit(4, "return String(\"422 !json_invalid\")")
+            conv.emit(3, "var berrs = List[String]()")
         L_errs = len(conv.lines)
         if errmode:
             conv.emit(3, "var errs = List[String]()")
@@ -1572,70 +1770,86 @@ def convert(src):
         pending = []
         for name, t, kind, d in params:
             if kind == "body":
-                # pydantic (lax mode) as far as these samples need: int accepts a JSON integer or a quoted integer,
-                # str only a JSON string, bool only true/false; unknown keys are ignored; anything else is 422
-                opened = set()
+                # pydantic (lax mode), every error collected as FastAPI reports it (after the other parameters)
+                def loc_of(path_):
+                    return q(json.dumps(["body"] + path_, separators=(",", ":")))
+                conv.emit(3, "var bok = True")
+                conv.emit(3, "if body.byte_length() == 0:")
+                conv.emit(4, "berrs.append(String(%s))" % q('{"type":"missing","loc":["body"],"msg":"Field required","input":null}'))
+                conv.emit(4, "bok = False")
+                conv.emit(3, "elif not _jisobj(body):")
+                conv.emit(4, "berrs.append(_berr(\"model_attributes_type\", String(%s), \"Input should be a valid dictionary or object to extract fields from\", _jcanon(body)))" % loc_of([]))
+                conv.emit(4, "bok = False")
+                opened = {}
                 for f, ft, fd in models[t]:
                     v = "a_%s__%s" % (name, f)
                     parts = f.split("__")
-                    src = "body"
+                    src, guard = "body", "bok"
                     for k in range(1, len(parts)):
                         pkey = "__".join(parts[:k])
                         if pkey not in opened:
-                            # a nested model is required: missing, null, a non-object or malformed is 422
-                            opened.add(pkey)
-                            conv.emit(3, "var o_%s__%s = _jfield(%s, %s)" % (name, pkey, src, q(parts[k - 1])))
-                            conv.emit(3, "if o_%s__%s == \"!invalid\" or o_%s__%s == \"!missing\":" % (name, pkey, name, pkey))
-                            conv.emit(4, "return String(\"422\")")
-                        src = "o_%s__%s" % (name, pkey)
-                    conv.emit(3, "var r_%s__%s = _jfield(%s, %s)" % (name, f, src, q(parts[-1])))
-                    raw = "r_%s__%s" % (name, f)
-                    conv.emit(3, "if %s == \"!invalid\":" % raw)
-                    conv.emit(4, "return String(\"422\")")
-                    if fd is None:
-                        conv.emit(3, "if %s == \"!missing\":" % raw)
-                        conv.emit(4, "return String(\"422\")")
+                            # a nested model is required: missing -> missing, anything but an object -> model_attributes_type
+                            o, okn = "o_%s__%s" % (name, pkey), "ok_%s__%s" % (name, pkey)
+                            conv.emit(3, "var %s = String(\"\")" % o)
+                            conv.emit(3, "var %s = False" % okn)
+                            conv.emit(3, "if %s:" % guard)
+                            conv.emit(4, "%s = _jfield(%s, %s)" % (o, src, q(parts[k - 1])))
+                            conv.emit(4, "if %s == \"!missing\":" % o)
+                            conv.emit(5, "berrs.append(_berr(\"missing\", String(%s), \"Field required\", _jcanon(%s)))" % (loc_of(parts[:k]), src))
+                            conv.emit(4, "elif not _jisobj(%s):" % o)
+                            conv.emit(5, "berrs.append(_berr(\"model_attributes_type\", String(%s), \"Input should be a valid dictionary or object to extract fields from\", _jcanon(%s)))" % (loc_of(parts[:k]), o))
+                            conv.emit(4, "else:")
+                            conv.emit(5, "%s = True" % okn)
+                            opened[pkey] = (o, okn)
+                        src, guard = opened[pkey]
                     dflt = {"list[int]": "List[Int]()", "list[float]": "List[Float64]()", "list[str]": "List[String]()", "list[bool]": "List[Bool]()",
                             "int": str(fd.value) if fd is not None and ft == "int" else "0",
                             "float": repr(fd.value) if fd is not None and ft == "float" else "0.0",
                             "str": "String(%s)" % q(fd.value) if fd is not None and ft == "str" else 'String("")',
                             "bool": ("True" if fd.value else "False") if fd is not None and ft == "bool" else "False"}[ft]
                     conv.emit(3, "var %s = %s" % (v, dflt))
-                    conv.emit(3, "if %s != \"!missing\":" % raw)
-                    if ft.startswith("list["):
-                        # a JSON array only (pydantic: no null, object or string); every item by the scalar rules
-                        conv.emit(4, "var its = _jitems(%s)" % raw)
-                        conv.emit(4, "for it in its:")
-                        if ft in ("list[int]", "list[float]"):
-                            conv.emit(5, "var u = _lax_num(it, %s)" % ("True" if ft == "list[int]" else "False"))
-                            conv.emit(5, "if u == \"!bad\":")
-                            conv.emit(6, "return String(\"422\")")
-                            conv.emit(5, "%s.append(%s(u))" % (v, "atol" if ft == "list[int]" else "atof"))
-                        elif ft == "list[bool]":
-                            conv.emit(5, "var u = _lax_bool(it)")
-                            conv.emit(5, "if u == \"!bad\":")
-                            conv.emit(6, "return String(\"422\")")
-                            conv.emit(5, "%s.append(u == \"1\")" % v)
-                        else:
-                            conv.emit(5, "if not _jisstr(it):")
-                            conv.emit(6, "return String(\"422\")")
-                            conv.emit(5, "%s.append(_junq(it))" % v)
-                    elif ft in ("int", "float"):
-                        # pydantic lax mode (measured): numbers, true/false, quoted numbers with surrounding
-                        # spaces or digit-separating underscores; an int also takes a whole float such as 3.0 or 1e2
-                        conv.emit(4, "var u = _lax_num(%s, %s)" % (raw, "True" if ft == "int" else "False"))
-                        conv.emit(4, "if u == \"!bad\":")
-                        conv.emit(5, "return String(\"422\")")
-                        conv.emit(4, "%s = %s(u)" % (v, "atol" if ft == "int" else "atof"))
-                    elif ft == "str":
-                        conv.emit(4, "if not _jisstr(%s):" % raw)
-                        conv.emit(5, "return String(\"422\")")
-                        conv.emit(4, "%s = _junq(%s)" % (v, raw))
+                    raw = "r_%s__%s" % (name, f)
+                    loc = loc_of(parts)
+                    conv.emit(3, "if %s:" % guard)
+                    conv.emit(4, "var %s = _jfield(%s, %s)" % (raw, src, q(parts[-1])))
+                    conv.emit(4, "if %s == \"!missing\":" % raw)
+                    if fd is None:
+                        conv.emit(5, "berrs.append(_berr(\"missing\", String(%s), \"Field required\", _jcanon(%s)))" % (loc, src))
                     else:
-                        conv.emit(4, "var u = _lax_bool(%s)" % raw)
-                        conv.emit(4, "if u == \"!bad\":")
-                        conv.emit(5, "return String(\"422\")")
-                        conv.emit(4, "%s = u == \"1\"" % v)
+                        conv.emit(5, "pass")
+                    conv.emit(4, "else:")
+                    if ft.startswith("list["):
+                        conv.emit(5, "var le = _blist(%s, String(%s))" % (raw, loc))
+                        conv.emit(5, "if le.byte_length() > 0:")
+                        conv.emit(6, "berrs.append(le)")
+                        conv.emit(5, "else:")
+                        conv.emit(6, "var its = _jitems(%s)" % raw)
+                        conv.emit(6, "for ix in range(len(its)):")
+                        conv.emit(7, "var it = its[ix]")
+                        iloc = "String(%s) + String(ix) + String(\"]\")" % q(json.dumps(["body"] + parts, separators=(",", ":"))[:-1] + ",")
+                        chk = {"list[int]": "_bint", "list[float]": "_bfloat", "list[str]": "_bstr", "list[bool]": "_bbool"}[ft]
+                        conv.emit(7, "var ie = %s(it, %s)" % (chk, iloc))
+                        conv.emit(7, "if ie.byte_length() > 0:")
+                        conv.emit(8, "berrs.append(ie)")
+                        conv.emit(7, "else:")
+                        if ft in ("list[int]", "list[float]"):
+                            conv.emit(8, "%s.append(%s(_lax_num(it, %s)))" % (v, "atol" if ft == "list[int]" else "atof", "True" if ft == "list[int]" else "False"))
+                        elif ft == "list[bool]":
+                            conv.emit(8, "%s.append(_lax_bool(it) == \"1\")" % v)
+                        else:
+                            conv.emit(8, "%s.append(_junq(it))" % v)
+                    else:
+                        chk = {"int": "_bint", "float": "_bfloat", "str": "_bstr", "bool": "_bbool"}[ft]
+                        conv.emit(5, "var fe = %s(%s, String(%s))" % (chk, raw, loc))
+                        conv.emit(5, "if fe.byte_length() > 0:")
+                        conv.emit(6, "berrs.append(fe)")
+                        conv.emit(5, "else:")
+                        if ft in ("int", "float"):
+                            conv.emit(6, "%s = %s(_lax_num(%s, %s))" % (v, "atol" if ft == "int" else "atof", raw, "True" if ft == "int" else "False"))
+                        elif ft == "str":
+                            conv.emit(6, "%s = _junq(%s)" % (v, raw))
+                        else:
+                            conv.emit(6, "%s = _lax_bool(%s) == \"1\"" % (v, raw))
                     call.append(v)
                 continue
             if kind == "dep":
@@ -1649,9 +1863,12 @@ def convert(src):
         if errmode:
             for i_, name, t, kind, d in sorted(pending, key=lambda p_: LOC_ORDER[p_[3]]):
                 call[i_] = scalar_arg_err(conv, name, name, t, kind, d, segs, None)
-            if not pending and not done:
+            if not pending and not done and not has_body:
                 del conv.lines[L_errs]
             else:
+                if has_body:
+                    conv.emit(3, "for be in berrs:")
+                    conv.emit(4, "errs.append(be)")
                 conv.emit(3, "if len(errs) > 0:")
                 lst = 'String("[") + _joinc(errs) + String("]")'
                 if rve_handler is not None:
@@ -1713,8 +1930,17 @@ def convert(src):
     out = "\n".join(conv.lines).rstrip() + "\n"
     if rve_handler is not None:
         # every 422 the router answers is FastAPI's RequestValidationError (parameters and bodies alike)
-        out = out.replace('return String("422")', "return x_%s()" % rve_handler.name)
-        out = re.sub(r'(var _res\d+ = )String\("422"\)', lambda m_: m_.group(1) + "x_%s()" % rve_handler.name, out)
+        out = out.replace('return String("422 !json_invalid")', 'return x_%s(String("[]"))' % rve_handler.name)
+        out = re.sub(r'(var _res\d+ = )String\("422 !json_invalid"\)', lambda m_: m_.group(1) + 'x_%s(String("[]"))' % rve_handler.name, out)
+    if "_jf(" in out:
+        # an inf/nan in a response: json.dumps fails and the server answers 500 (Starlette's plain text)
+        sig = re.search(r"def handle\((.*)\) raises -> String:", out)
+        names = ", ".join(x.split(":")[0].strip() for x in sig.group(1).split(","))
+        out = out.replace(sig.group(0), "def _handle0(%s) raises -> String:" % sig.group(1), 1)
+        wrap = ("def handle(%s) raises -> String:\n    try:\n        return _handle0(%s)\n    except _e:\n"
+                "        var m = String(_e)\n        if m == \"!500\":\n"
+                "            return String(\"500 Internal Server Error\")\n        raise Error(m)\n\n\n" % (sig.group(1), names))
+        out = out.replace("def main() raises:", wrap + "def main() raises:", 1)
     if "__DICT_LITERAL__" in out:
         raise Unsupported("dict literal outside a plain assignment")
     return out

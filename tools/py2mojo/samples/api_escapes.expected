@@ -5,8 +5,8 @@ POST /msg {"text": "a\/b\\c\"d"} 200 {"text":"a/b\\c\"d","len":7,"tag":"-","uppe
 POST /msg {"text": "tab\there\nnew\rcr"} 200 {"text":"tab\there\nnew\rcr","len":15,"tag":"-","upper":"TAB\tHERE\nNEW\rCR"}
 POST /msg {"text": "bell\u0007 bs\b ff\f nul\u0000 esc\u001b"} 200 {"text":"bell\u0007 bs\b ff\f nul\u0000 esc\u001b","len":23,"tag":"-","upper":"BELL\u0007 BS\b FF\f NUL\u0000 ESC\u001b"}
 POST /msg {"text": "del\u007f end"} 200 {"text":"del end","len":8,"tag":"-","upper":"DEL END"}
-POST /msg {"text": "bad \x41"} 422
-POST /msg {"text": "bad \u12G4"} 422
-POST /msg {"text": "short \u12"} 422
-POST /msg {"text": "raw	TAB"} 422
+POST /msg {"text": "bad \x41"} 422 !json_invalid
+POST /msg {"text": "bad \u12G4"} 422 !json_invalid
+POST /msg {"text": "short \u12"} 422 !json_invalid
+POST /msg {"text": "raw	TAB"} 422 !json_invalid
 POST /msg {"text": "日本 ok"} 200 {"text":"日本 ok","len":5,"tag":"-","upper":"日本 OK"}

@@ -17,9 +17,17 @@ def _slice(t: String, a0: Int, b0: Int) -> String:
 def _find(t: String, sub: String, start: Int) -> Int:
     var n = t.byte_length()
     var m = sub.byte_length()
+    var tb = t.as_bytes()
+    var sb = sub.as_bytes()
     var i = start
     while i + m <= n:
-        if _slice(t, i, i + m) == sub:
+        # compare bytes: a text slice may not end inside a UTF-8 character in Mojo
+        var hit = True
+        for j in range(m):
+            if tb[i + j] != sb[j]:
+                hit = False
+                break
+        if hit:
             return i
         i += 1
     return -1
@@ -197,7 +205,16 @@ def _hget(hs: String, name: String) -> String:
     if v < 0:
         return String("")
     var e = _find(hs, "\n", v)
-    return _slice(hs, v, e if e >= 0 else hs.byte_length())
+    return _latin1(_slice(hs, v, e if e >= 0 else hs.byte_length()))
+
+
+def _latin1(s: String) -> String:
+    """Starlette decodes header bytes as latin-1: every UTF-8 byte of a non-ASCII value becomes one character."""
+    var b = s.as_bytes()
+    var out = String("")
+    for i in range(len(b)):
+        out += chr(Int(b[i]))
+    return out
 
 
 def _strip(s: String) -> String:
@@ -315,13 +332,20 @@ def _jlb(xs: List[Bool]) -> String:
     return out + "]"
 
 
-def _jlf(xs: List[Float64]) -> String:
+def _jf(x: Float64) raises -> String:
+    """A float in JSON: Python's repr; inf/nan cannot be rendered (FastAPI answers 500)."""
+    if x != x or x > 1.7976931348623157e308 or x < -1.7976931348623157e308:
+        raise Error("!500")
+    return String(x)
+
+
+def _jlf(xs: List[Float64]) raises -> String:
     # Float64 prints like Python's repr, which is also what json.dumps writes
     var out = String("[")
     for i in range(len(xs)):
         if i > 0:
             out += ","
-        out += String(xs[i])
+        out += _jf(xs[i])
     return out + "]"
 
 
@@ -332,6 +356,156 @@ def _jls(xs: List[String]) -> String:
             out += ","
         out += _js(xs[i])
     return out + "]"
+
+
+def _jc(s: String, i0: Int, mut out: List[String]) raises -> Int:
+    """Validate the JSON value at i0 and append it to out[0] as Python's json.dumps would write it back
+    (compact, no ASCII escaping); non-finite numbers become chr(1). Returns the end, or -1 when malformed."""
+    var b = s.as_bytes()
+    var n = len(b)
+    var i = _jskip(s, i0)
+    if i >= n:
+        return -1
+    var c = Int(b[i])
+    if c == 34:
+        var e = _jend(s, i)
+        if e < 0:
+            return -1
+        out[0] += _js(_junq(_slice(s, i, e)))
+        return e
+    if c == 123 or c == 91:
+        var close = 125 if c == 123 else 93
+        out[0] += "{" if c == 123 else "["
+        i = _jskip(s, i + 1)
+        if i < n and Int(b[i]) == close:
+            out[0] += "}" if c == 123 else "]"
+            return i + 1
+        var first = True
+        while True:
+            if not first:
+                out[0] += ","
+            first = False
+            if c == 123:
+                i = _jskip(s, i)
+                if i >= n or Int(b[i]) != 34:
+                    return -1
+                var ke = _jend(s, i)
+                if ke < 0:
+                    return -1
+                out[0] += _js(_junq(_slice(s, i, ke))) + ":"
+                i = _jskip(s, ke)
+                if i >= n or Int(b[i]) != 58:
+                    return -1
+                i += 1
+            i = _jc(s, i, out)
+            if i < 0:
+                return -1
+            i = _jskip(s, i)
+            if i < n and Int(b[i]) == 44:
+                i += 1
+                continue
+            if i < n and Int(b[i]) == close:
+                out[0] += "}" if c == 123 else "]"
+                return i + 1
+            return -1
+    var e = i
+    while e < n:
+        var d = Int(b[e])
+        if d == 44 or d == 125 or d == 93 or d == 58 or d == 32 or d == 9 or d == 10 or d == 13:
+            break
+        e += 1
+    var tok = _slice(s, i, e)
+    if tok == "true" or tok == "false" or tok == "null":
+        out[0] += tok
+    elif tok == "Infinity" or tok == "-Infinity" or tok == "NaN":
+        out[0] += chr(1)
+    elif _is_num(tok):
+        if _find(tok, ".", 0) >= 0 or _find(tok, "e", 0) >= 0 or _find(tok, "E", 0) >= 0:
+            var f = atof(tok)
+            if f != f or f > 1.7976931348623157e308 or f < -1.7976931348623157e308:
+                out[0] += chr(1)
+            else:
+                out[0] += String(f)
+        else:
+            out[0] += String("0") if tok == "-0" else tok
+    else:
+        return -1
+    return e
+
+
+def _jcanon(s: String) raises -> String:
+    """`s` as FastAPI writes a parsed JSON value back (error inputs), or "!invalid"."""
+    var out = List[String]()
+    out.append(String(""))
+    var e = _jc(s, 0, out)
+    if e < 0 or _jskip(s, e) != s.byte_length():
+        return String("!invalid")
+    return out[0]
+
+
+def _jisobj(raw: String) -> Bool:
+    return raw.byte_length() > 0 and _slice(raw, 0, 1) == "{"
+
+
+def _berr(typ: String, loc: String, msg: String, inp: String) raises -> String:
+    """One pydantic error object; an inf/nan input cannot be rendered, so FastAPI answers 500."""
+    if _find(inp, chr(1), 0) >= 0:
+        raise Error("!500")
+    return String("{\"type\":\"") + typ + "\",\"loc\":" + loc + ",\"msg\":\"" + msg + "\",\"input\":" + inp + "}"
+
+
+def _bshape(raw: String) -> String:
+    var c = _slice(raw, 0, 1)
+    if c == "n" or c == "[" or c == "{":
+        return String("type")
+    if c == "\"":
+        return String("str")
+    return String("num")
+
+
+def _bint(raw: String, loc: String) raises -> String:
+    if _lax_num(raw, True) != "!bad":
+        return String("")
+    var k = _bshape(raw)
+    if k == "type":
+        return _berr("int_type", loc, "Input should be a valid integer", _jcanon(raw))
+    if k == "str":
+        return _berr("int_parsing", loc, "Input should be a valid integer, unable to parse string as an integer", _jcanon(raw))
+    return _berr("int_from_float", loc, "Input should be a valid integer, got a number with a fractional part", _jcanon(raw))
+
+
+def _bfloat(raw: String, loc: String) raises -> String:
+    if _lax_num(raw, False) != "!bad":
+        return String("")
+    if _bshape(raw) == "type":
+        return _berr("float_type", loc, "Input should be a valid number", _jcanon(raw))
+    return _berr("float_parsing", loc, "Input should be a valid number, unable to parse string as a number", _jcanon(raw))
+
+
+def _bstr(raw: String, loc: String) raises -> String:
+    if _jisstr(raw):
+        return String("")
+    return _berr("string_type", loc, "Input should be a valid string", _jcanon(raw))
+
+
+def _bbool(raw: String, loc: String) raises -> String:
+    if _lax_bool(raw) != "!bad":
+        return String("")
+    var k = _bshape(raw)
+    if k == "num" and _is_num(raw) and not _is_int(raw):
+        # a number with a fractional part is not even tried as a boolean
+        var f = atof(raw)
+        if f != f or f > 9007199254740992.0 or f < -9007199254740992.0 or f != Float64(Int(f)):
+            k = String("type")
+    if k == "type":
+        return _berr("bool_type", loc, "Input should be a valid boolean", _jcanon(raw))
+    return _berr("bool_parsing", loc, "Input should be a valid boolean, unable to interpret input", _jcanon(raw))
+
+
+def _blist(raw: String, loc: String) raises -> String:
+    if _slice(raw, 0, 1) == "[":
+        return String("")
+    return _berr("list_type", loc, "Input should be a valid list", _jcanon(raw))
 
 
 def _jskip(s: String, i0: Int) -> Int:
@@ -482,6 +656,8 @@ def _lax_num(raw: String, want_int: Bool) raises -> String:
         return String("0")
     if _jisstr(raw):
         return _lax_text(_junq(raw), want_int)
+    if not want_int and (raw == "Infinity" or raw == "-Infinity" or raw == "NaN"):
+        return String("nan") if raw == "NaN" else (String("-inf") if raw == "-Infinity" else String("inf"))
     return _lax_fin(raw, want_int)
 
 
@@ -494,6 +670,21 @@ def _lax_text(t: String, want_int: Bool) raises -> String:
         a += 1
     while z > a and (Int(b[z - 1]) == 32 or Int(b[z - 1]) == 9 or Int(b[z - 1]) == 10 or Int(b[z - 1]) == 13):
         z -= 1
+    if not want_int:
+        var w = String("")
+        for k in range(a, z):
+            var c = Int(b[k])
+            if c >= 128:
+                break
+            if c != 95:
+                w += chr(c + 32) if c >= 65 and c <= 90 else chr(c)
+        var neg = w.startswith("-")
+        if w.startswith("-") or w.startswith("+"):
+            w = _slice(w, 1, w.byte_length())
+        if w == "inf" or w == "infinity":
+            return String("-inf") if neg else String("inf")
+        if w == "nan":
+            return String("nan")
     # an underscore is allowed only between two digits (as in Python's int()/float())
     var u = String("")
     for k in range(a, z):
@@ -561,7 +752,7 @@ def _lax_fin(u: String, want_int: Bool) raises -> String:
     if not want_int or _is_int(u):
         return u
     var f = atof(u)
-    if f != Float64(Int(f)) or f > 9007199254740992.0 or f < -9007199254740992.0:
+    if f != f or f > 9007199254740992.0 or f < -9007199254740992.0 or f != Float64(Int(f)):
         return String("!bad")
     return String(Int(f))
 
@@ -703,10 +894,10 @@ def h_series(s__label: String, s__values: List[Float64], s__scale: Float64) rais
     var mean = Float64(0.0)
     if (len(s__values) > 0):
         mean = (total / _nzf(Float64(len(s__values)), "float division by zero"))
-    return String("200 ") + String("{") + String("\"label\":") + _js(s__label) + String(",") + String("\"n\":") + String(len(s__values)) + String(",") + String("\"total\":") + String(total) + String(",") + String("\"mean\":") + String(mean) + String(",") + String("\"scaled\":") + _jlf(scaled) + String(",") + String("\"values\":") + _jlf(s__values) + String("}")
+    return String("200 ") + String("{") + String("\"label\":") + _js(s__label) + String(",") + String("\"n\":") + String(len(s__values)) + String(",") + String("\"total\":") + _jf(total) + String(",") + String("\"mean\":") + _jf(mean) + String(",") + String("\"scaled\":") + _jlf(scaled) + String(",") + String("\"values\":") + _jlf(s__values) + String("}")
 
 
-def handle(method: String, target: String, body: String) raises -> String:
+def _handle0(method: String, target: String, body: String) raises -> String:
     var qi = _find(target, "?", 0)
     var path = target if qi < 0 else _slice(target, 0, qi)
     var segs = _split_path(path)
@@ -714,42 +905,75 @@ def handle(method: String, target: String, body: String) raises -> String:
     if len(segs) == 1 and segs[0] == "series":
         path_matched = True
         if method == "POST":
-            var r_s__label = _jfield(body, "label")
-            if r_s__label == "!invalid":
-                return String("422")
-            if r_s__label == "!missing":
-                return String("422")
+            if body.byte_length() > 0 and _jcanon(body) == "!invalid":
+                return String("422 !json_invalid")
+            var berrs = List[String]()
+            var errs = List[String]()
+            var bok = True
+            if body.byte_length() == 0:
+                berrs.append(String("{\"type\":\"missing\",\"loc\":[\"body\"],\"msg\":\"Field required\",\"input\":null}"))
+                bok = False
+            elif not _jisobj(body):
+                berrs.append(_berr("model_attributes_type", String("[\"body\"]"), "Input should be a valid dictionary or object to extract fields from", _jcanon(body)))
+                bok = False
             var a_s__label = String("")
-            if r_s__label != "!missing":
-                if not _jisstr(r_s__label):
-                    return String("422")
-                a_s__label = _junq(r_s__label)
-            var r_s__values = _jfield(body, "values")
-            if r_s__values == "!invalid":
-                return String("422")
-            if r_s__values == "!missing":
-                return String("422")
+            if bok:
+                var r_s__label = _jfield(body, "label")
+                if r_s__label == "!missing":
+                    berrs.append(_berr("missing", String("[\"body\",\"label\"]"), "Field required", _jcanon(body)))
+                else:
+                    var fe = _bstr(r_s__label, String("[\"body\",\"label\"]"))
+                    if fe.byte_length() > 0:
+                        berrs.append(fe)
+                    else:
+                        a_s__label = _junq(r_s__label)
             var a_s__values = List[Float64]()
-            if r_s__values != "!missing":
-                var its = _jitems(r_s__values)
-                for it in its:
-                    var u = _lax_num(it, False)
-                    if u == "!bad":
-                        return String("422")
-                    a_s__values.append(atof(u))
-            var r_s__scale = _jfield(body, "scale")
-            if r_s__scale == "!invalid":
-                return String("422")
+            if bok:
+                var r_s__values = _jfield(body, "values")
+                if r_s__values == "!missing":
+                    berrs.append(_berr("missing", String("[\"body\",\"values\"]"), "Field required", _jcanon(body)))
+                else:
+                    var le = _blist(r_s__values, String("[\"body\",\"values\"]"))
+                    if le.byte_length() > 0:
+                        berrs.append(le)
+                    else:
+                        var its = _jitems(r_s__values)
+                        for ix in range(len(its)):
+                            var it = its[ix]
+                            var ie = _bfloat(it, String("[\"body\",\"values\",") + String(ix) + String("]"))
+                            if ie.byte_length() > 0:
+                                berrs.append(ie)
+                            else:
+                                a_s__values.append(atof(_lax_num(it, False)))
             var a_s__scale = 1.0
-            if r_s__scale != "!missing":
-                var u = _lax_num(r_s__scale, False)
-                if u == "!bad":
-                    return String("422")
-                a_s__scale = atof(u)
+            if bok:
+                var r_s__scale = _jfield(body, "scale")
+                if r_s__scale == "!missing":
+                    pass
+                else:
+                    var fe = _bfloat(r_s__scale, String("[\"body\",\"scale\"]"))
+                    if fe.byte_length() > 0:
+                        berrs.append(fe)
+                    else:
+                        a_s__scale = atof(_lax_num(r_s__scale, False))
+            for be in berrs:
+                errs.append(be)
+            if len(errs) > 0:
+                return String("422 {\"detail\":") + String("[") + _joinc(errs) + String("]") + String("}")
             return h_series(a_s__label, a_s__values, a_s__scale)
     if path_matched:
         return String("405 {\"detail\":\"Method Not Allowed\"}")
     return String("404 {\"detail\":\"Not Found\"}")
+
+
+def handle(method: String, target: String, body: String) raises -> String:
+    try:
+        return _handle0(method, target, body)
+    except _e:
+        var m = String(_e)
+        if m == "!500":
+            return String("500 Internal Server Error")
+        raise Error(m)
 
 
 def main() raises:

@@ -6,19 +6,19 @@ POST /orders {"item": "tiny", "price": 2.5E-5, "rate": 0} 200 {"item":"tiny","su
 POST /orders {"item": "q", "price": "7.25"} 200 {"item":"q","subtotal":7.25,"tax":0.7250000000000001,"total":7.975,"half":3.625}
 POST /orders {"item": "neg", "price": -1.0} 400 {"detail":"negative price"}
 POST /orders {"item": "z", "price": -0.0} 200 {"item":"z","subtotal":-0.0,"tax":-0.0,"total":-0.0,"half":-0.0}
-POST /orders {"item": "bad", "price": "abc"} 422
-POST /orders {"item": "bad2", "price": 1.} 422
-POST /orders {"item": "bad3", "price": [1.5]} 422
-POST /orders {"item": "miss"} 422
-POST /orders {"item": "nul", "price": null} 422
+POST /orders {"item": "bad", "price": "abc"} 422 {"detail":[{"type":"float_parsing","loc":["body","price"],"msg":"Input should be a valid number, unable to parse string as a number","input":"abc"}]}
+POST /orders {"item": "bad2", "price": 1.} 422 !json_invalid
+POST /orders {"item": "bad3", "price": [1.5]} 422 {"detail":[{"type":"float_type","loc":["body","price"],"msg":"Input should be a valid number","input":[1.5]}]}
+POST /orders {"item": "miss"} 422 {"detail":[{"type":"missing","loc":["body","price"],"msg":"Field required","input":{"item":"miss"}}]}
+POST /orders {"item": "nul", "price": null} 422 {"detail":[{"type":"float_type","loc":["body","price"],"msg":"Input should be a valid number","input":null}]}
 POST /orders {"item": "t", "price": true} 200 {"item":"t","subtotal":1.0,"tax":0.1,"total":1.1,"half":0.5}
 POST /orders {"item": "sp", "price": " 2.5 ", "qty": " 4 "} 200 {"item":"sp","subtotal":10.0,"tax":1.0,"total":11.0,"half":1.25}
 POST /orders {"item": "us", "price": "1_0.5", "qty": "1_0"} 200 {"item":"us","subtotal":105.0,"tax":10.5,"total":115.5,"half":5.25}
-POST /orders {"item": "us2", "price": "1__0"} 422
+POST /orders {"item": "us2", "price": "1__0"} 422 {"detail":[{"type":"float_parsing","loc":["body","price"],"msg":"Input should be a valid number, unable to parse string as a number","input":"1__0"}]}
 POST /orders {"item": "w", "price": 1, "qty": 3.0} 200 {"item":"w","subtotal":3.0,"tax":0.30000000000000004,"total":3.3,"half":0.5}
 POST /orders {"item": "w2", "price": 1, "qty": "2.0"} 200 {"item":"w2","subtotal":2.0,"tax":0.2,"total":2.2,"half":0.5}
 POST /orders {"item": "w3", "price": 1, "qty": 1e2} 200 {"item":"w3","subtotal":100.0,"tax":10.0,"total":110.0,"half":0.5}
-POST /orders {"item": "frac", "price": 1, "qty": 2.5} 422
+POST /orders {"item": "frac", "price": 1, "qty": 2.5} 422 {"detail":[{"type":"int_from_float","loc":["body","qty"],"msg":"Input should be a valid integer, got a number with a fractional part","input":2.5}]}
 POST /orders {"item": "qt", "price": 1, "qty": true} 200 {"item":"qt","subtotal":1.0,"tax":0.1,"total":1.1,"half":0.5}
-POST /orders {"item": "jp", "price": 1, "qty": "日"} 422
+POST /orders {"item": "jp", "price": 1, "qty": "日"} 422 {"detail":[{"type":"int_parsing","loc":["body","qty"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"日"}]}
 GET /scale/4 200 {"k":4,"v":12}

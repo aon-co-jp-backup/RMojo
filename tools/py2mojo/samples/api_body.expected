@@ -2,15 +2,15 @@ POST /items {"name": "pen", "price": 120} 200 {"name":"pen","total":120,"label":
 POST /items {"name":"box","price":300,"qty":3,"gift":true,"extra":[1,{"a":"}"}]} 200 {"name":"box","total":900,"label":"BOX (gift)","gift":true}
 POST /items {"name": "cup", "price": "45", "qty": 2} 200 {"name":"cup","total":90,"label":"CUP","gift":false}
 POST /items {"name": "bad", "price": -5} 400 {"detail":"negative price"}
-POST /items {"name": "x"} 422
-POST /items {"name": 7, "price": 1} 422
-POST /items {"name": "y", "price": 1, "gift": "maybe"} 422
-POST /items {"name": "z", "price": 1 422
-POST /items [1, 2] 422
+POST /items {"name": "x"} 422 {"detail":[{"type":"missing","loc":["body","price"],"msg":"Field required","input":{"name":"x"}}]}
+POST /items {"name": 7, "price": 1} 422 {"detail":[{"type":"string_type","loc":["body","name"],"msg":"Input should be a valid string","input":7}]}
+POST /items {"name": "y", "price": 1, "gift": "maybe"} 422 {"detail":[{"type":"bool_parsing","loc":["body","gift"],"msg":"Input should be a valid boolean, unable to interpret input","input":"maybe"}]}
+POST /items {"name": "z", "price": 1 422 !json_invalid
+POST /items [1, 2] 422 {"detail":[{"type":"model_attributes_type","loc":["body"],"msg":"Input should be a valid dictionary or object to extract fields from","input":[1,2]}]}
 POST /items {"name": "say \"hi\" \\ ok", "price": 2} 200 {"name":"say \"hi\" \\ ok","total":2,"label":"SAY \"HI\" \\ OK","gift":false}
 POST /items {"name": "café 日本", "price": 10, "qty": 2} 200 {"name":"café 日本","total":20,"label":"CAFÉ 日本","gift":false}
 GET /items 405 {"detail":"Method Not Allowed"}
 PUT /items/4/note {"text": "  hello  big   world "} 200 {"item_id":4,"text":"  hello  big   world ","words":["hello","big","world"],"n":3}
 PUT /items/4/note?loud=1 {"text": "naïve plan"} 200 {"item_id":4,"text":"NAÏVE PLAN","words":["naïve","plan"],"n":2}
-PUT /items/x/note {"text": "a"} 422
-PUT /items/5/note {} 422
+PUT /items/x/note {"text": "a"} 422 {"detail":[{"type":"int_parsing","loc":["path","item_id"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"x"}]}
+PUT /items/5/note {} 422 {"detail":[{"type":"missing","loc":["body","text"],"msg":"Field required","input":{}}]}

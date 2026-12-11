@@ -1,0 +1,19 @@
+GET /q?x=inf 200 {"pos":true,"same":true}
+GET /q?x=nan 200 {"pos":false,"same":false}
+GET /q?x=-Infinity 200 {"pos":false,"same":true}
+GET /q?x=%20INF%20 200 {"pos":true,"same":true}
+GET /q?x=in_f 200 {"pos":true,"same":true}
+GET /q?x=%2Bnan 200 {"pos":false,"same":false}
+GET /q?x=1e400 200 {"pos":true,"same":true}
+GET /q?x=-1e400 200 {"pos":false,"same":true}
+GET /q?x=infx 422 {"detail":[{"type":"float_parsing","loc":["query","x"],"msg":"Input should be a valid number, unable to parse string as a number","input":"infx"}]}
+GET /echo?x=inf 500 Internal Server Error
+GET /echo?x=2.5 200 {"x":2.5}
+POST /b {"x": "inf"} 200 {"pos":true,"same":true,"n":0}
+POST /b {"x": Infinity} 200 {"pos":true,"same":true,"n":0}
+POST /b {"x": -Infinity} 200 {"pos":false,"same":true,"n":0}
+POST /b {"x": NaN} 200 {"pos":false,"same":false,"n":0}
+POST /b {"x": 1e400} 200 {"pos":true,"same":true,"n":0}
+POST /b {"x": 1, "n": "inf"} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"inf"}]}
+POST /b {"x": 1, "n": 1e400} 500 Internal Server Error
+POST /b {"x": 1, "n": Infinity} 500 Internal Server Error
