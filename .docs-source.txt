@@ -1,3 +1,3 @@
 source: aon-co-jp/RMojo
-commit: 6d061dcd4b806a16640be89f82c556f4b3ebc67f
-updated: 2026-12-11T08:10:53Z
+commit: 8d5cd393958ee50c6daa9589cf1f0d3958119940
+updated: 2026-12-11T08:28:13Z
