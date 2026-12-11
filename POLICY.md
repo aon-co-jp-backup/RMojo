@@ -452,3 +452,17 @@
 - **Refused (to keep the meaning)**: exception classes with a body, uses of `exc` other than `str(exc)` (such as `exc.args`) and any use of `request`, return values other than `JSONResponse(status_code=…, content=…)`, two handlers for one class, raising with a non-str message, and `try` in an app with dependencies or exception handlers (`except Exception` would also catch the markers). A custom exception without a handler propagates unhandled, as in FastAPI.
 - **Measured**: **all 29 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_handlers` (10 requests: dispatch to a parent class, 418/409/403, raising from a helper and a dependency, mixing with HTTPException, a dependency's exception winning over the route's 422, an empty message); API samples are compared with the real FastAPI 0.166.0 output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests added). RMojo itself is unchanged.
 - Not done: overriding the handlers of `HTTPException` or `RequestValidationError`, exception classes with fields, `Header()`/`Cookie()`, `yield` dependencies.
+
+## 2026-12-11 追記(32): `Header()` と `Cookie()` / `Header()` and `Cookie()`
+**日本語**:
+- `fastapi2mojo.py`: 経路と依存性の引数で `x: T = Header()`・`Header("既定")`・`Cookie()`・`Cookie(default=…)` に対応(T は int/float/bool/str、値はクエリと同じ pydantic の文字列規則)。ヘッダー名は FastAPI と同じく `x_api_key` → `x-api-key`(大文字小文字は問わない)。Cookie は Starlette の `cookie_parser` と同じく `;` で区切り、前後の空白を除き、同じ名前は最後が勝つ。必須の欠落・型違いは 422。依存性で API キーを調べる形(401)も使える。
+- 見本の書き方: `REQUESTS` の4つ目にヘッダーの辞書 `("GET", "/secret", "", {"X-API-Key": "k-123"})`。`handle` はヘッダーを使うアプリでだけ `headers` 引数を持つ。`ref_fastapi.py` も4つ目を TestClient に渡す。
+- **拒否**: `alias`・`convert_underscores` などの `Header()`/`Cookie()` の他の引数、`None` の既定値(Optional)。
+- **実測**: 新しい見本 `api_headers`(14要求: 既定値、bool の `yes`、空白つきの int、Cookie の複数・空白・重複、必須欠落、依存性の 401)を含む**全30見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(API の見本は本物の FastAPI 0.166.0 の出力と比較)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。
+- 次: `%XX` の ASCII 以外、HTTPException ハンドラーの上書き、`yield` の依存性。
+**English**:
+- `fastapi2mojo.py`: route and dependency parameters may use `x: T = Header()`, `Header("default")`, `Cookie()` and `Cookie(default=…)` (T is int/float/bool/str; values follow the same pydantic string rules as queries). Header names map as in FastAPI, `x_api_key` → `x-api-key`, in any case. Cookies follow Starlette's `cookie_parser`: split on `;`, stripped, last duplicate wins. A missing required value or a wrong type gives 422. Checking an API key in a dependency (401) works.
+- Sample format: the fourth item of a `REQUESTS` entry is a header dict, `("GET", "/secret", "", {"X-API-Key": "k-123"})`. `handle` takes a `headers` argument only in apps that use headers. `ref_fastapi.py` passes the fourth item to TestClient.
+- **Refused**: other `Header()`/`Cookie()` arguments such as `alias` and `convert_underscores`, and `None` defaults (Optional).
+- **Measured**: **all 30 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_headers` (14 requests: defaults, bool `yes`, an int with spaces, several/spaced/duplicate cookies, missing required values, a dependency's 401); API samples are compared with the real FastAPI 0.166.0 output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.
+- Next: non-ASCII `%XX`, overriding the HTTPException handler, `yield` dependencies.
