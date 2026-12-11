@@ -609,3 +609,15 @@ Status: a language aiming at Mojo compatibility: Python syntax on the surface, R
 - **Refused**: other `Header()`/`Cookie()` arguments such as `alias` and `convert_underscores`, and `None` defaults (Optional).
 - **Measured**: **all 30 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_headers` (14 requests: defaults, bool `yes`, an int with spaces, several/spaced/duplicate cookies, missing required values, a dependency's 401); API samples are compared with the real FastAPI 0.166.0 output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.
 - Next: non-ASCII `%XX`, overriding the HTTPException handler, `yield` dependencies.
+
+## 2026-12-11 追記(33): `%XX` で書いた ASCII 以外の文字 / Non-ASCII characters written as `%XX`
+**日本語**:
+- `fastapi2mojo.py`: パス・クエリの `%XX` を UTF-8 のバイト列として復号するようにした(`J%C3%BCrgen` → `Jürgen`、`%E6%9D%B1%E4%BA%AC` → `東京`、4バイトの絵文字も)。Mojo と RMojo の両方で動くよう、バイト列を手で UTF-8 として読み、コードポイントごとに `chr` で文字にする。パスの `+` は `+` のまま、クエリの `+` は空白(Starlette と同じ)。
+- 不正な UTF-8(Starlette は U+FFFD に置き換える)は未対応で、変換後のコードが例外で止まる(黙って違う文字にはしない)。
+- 実装の注意(実測で発見): 値を入れずに `var n: Int` と宣言する形は RMojo が読めず、全 API 見本が DIFF になった。補助関数 `_u8more` で先頭バイトから長さを返す形にした。
+- **実測**: 見本 `api_params` に5要求(ウムラウト、漢字、絵文字、`%41%42`・`%25`、パスの `+`)を足し、**全30見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(本物の FastAPI 0.166.0 の出力と比較)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。
+**English**:
+- `fastapi2mojo.py`: `%XX` escapes in paths and queries are now decoded as UTF-8 bytes (`J%C3%BCrgen` → `Jürgen`, `%E6%9D%B1%E4%BA%AC` → `東京`, four-byte emoji too). So that it runs on both Mojo and RMojo, the bytes are read as UTF-8 by hand and each code point becomes a character with `chr`. `+` stays `+` in a path and is a space in a query, as in Starlette.
+- Invalid UTF-8 (Starlette replaces it with U+FFFD) is not supported: the generated code raises instead of producing different text.
+- Implementation note (found by measurement): RMojo cannot read a declaration without a value such as `var n: Int`, which made every API sample DIFF there; the helper `_u8more` now returns the length from the lead byte.
+- **Measured**: the `api_params` sample gained 5 requests (umlaut, kanji, emoji, `%41%42` and `%25`, `+` in a path); **all 30 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo** (compared with the real FastAPI 0.166.0 output). `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.
