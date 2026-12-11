@@ -24,13 +24,15 @@ if "rfastapi.accelerate" in src:
     import rfastapi
     sys.stderr.write("rfastapi backend: %s\n" % rfastapi.backend())
 for req in mod.REQUESTS:
-    method, target, sent = (tuple(req) + ("",))[:3]
+    method, target, sent, hd = (tuple(req) + ("", {})[len(req) - 2:])[:4]
+    headers = dict(hd)
     if sent:
-        r = client.request(method, target, content=sent.encode("utf-8"), headers={"content-type": "application/json"})
+        headers["content-type"] = "application/json"
+        r = client.request(method, target, content=sent.encode("utf-8"), headers=headers)
     else:
-        r = client.request(method, target)
+        r = client.request(method, target, headers=headers)
     body = "" if r.status_code == 422 else " " + r.text
-    shown = "%s %s" % (method, target) + (" " + sent if sent else "")
+    shown = "%s %s" % (method, target) + (" " + sent if sent else "") + "".join(" [%s: %s]" % kv for kv in hd.items())
     print("%s %d%s" % (shown, r.status_code, body))
 if "rfastapi.accelerate" in src:
     sys.stderr.write("rfastapi accelerated: %s\n" % (getattr(mod.app.router, "_rfastapi_state", None) is not None))

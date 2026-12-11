@@ -143,6 +143,78 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _hfind(hs: String, name: String) -> Int:
+    """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
+    var start = 0
+    var n = hs.byte_length()
+    while start < n:
+        var e = _find(hs, "\n", start)
+        if e < 0:
+            e = n
+        var c = _find(hs, ": ", start)
+        if c >= 0 and c < e and _slice(hs, start, c) == name:
+            return c + 2
+        start = e + 1
+    return -1
+
+
+def _hhas(hs: String, name: String) -> Bool:
+    return _hfind(hs, name) >= 0
+
+
+def _hget(hs: String, name: String) -> String:
+    var v = _hfind(hs, name)
+    if v < 0:
+        return String("")
+    var e = _find(hs, "\n", v)
+    return _slice(hs, v, e if e >= 0 else hs.byte_length())
+
+
+def _strip(s: String) -> String:
+    var a = 0
+    var z = s.byte_length()
+    while a < z and _slice(s, a, a + 1) == " ":
+        a += 1
+    while z > a and _slice(s, z - 1, z) == " ":
+        z -= 1
+    return _slice(s, a, z)
+
+
+def _cookie(hs: String, name: String, want: Bool) -> String:
+    """Starlette's cookie_parser: `;`-separated `key=value` chunks, stripped; the last one wins.
+    want=False answers "1"/"" for presence."""
+    var found = False
+    var out = String("")
+    if not _hhas(hs, "cookie"):
+        return String("")
+    var v = _hget(hs, "cookie")
+    var start = 0
+    var n = v.byte_length()
+    while start <= n:
+        var e = _find(v, ";", start)
+        if e < 0:
+            e = n
+        var chunk = _slice(v, start, e)
+        var eq = _find(chunk, "=", 0)
+        var key = _strip(_slice(chunk, 0, eq)) if eq >= 0 else String("")
+        var val = _strip(_slice(chunk, eq + 1, chunk.byte_length())) if eq >= 0 else _strip(chunk)
+        if key == name:
+            found = True
+            out = val
+        start = e + 1
+    if not want:
+        return String("1") if found else String("")
+    return out
+
+
+def _chas(hs: String, name: String) -> Bool:
+    return _cookie(hs, name, False) == "1"
+
+
+def _cget(hs: String, name: String) -> String:
+    return _cookie(hs, name, True)
+
+
 def _split_amp(qs: String) -> List[String]:
     var out = List[String]()
     var cur = String("")
@@ -710,17 +782,38 @@ class RouteConv(Conv):
         return super().stmt(s, env, ind)
 
 
+def source_of(d, t, where):
+    """`Header()`/`Cookie()` defaults: (kind, default constant or None); plain defaults: (None, d)."""
+    if isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id in ("Header", "Cookie"):
+        kw = {k.arg: k.value for k in d.keywords}
+        if set(kw) - {"default"} or len(d.args) > 1 or (d.args and kw):
+            raise Unsupported("%s options in %s (only a default)" % (d.func.id, where))
+        dv = d.args[0] if d.args else kw.get("default")
+        if isinstance(dv, ast.Constant) and dv.value is Ellipsis:
+            dv = None
+        if dv is not None and not (isinstance(dv, ast.Constant) and type(dv.value).__name__ == t):
+            raise Unsupported("default of %s (a %s constant; None/Optional is not supported)" % (where, t))
+        return d.func.id.lower(), dv
+    if d is not None and not (isinstance(d, ast.Constant) and type(d.value).__name__ == t):
+        raise Unsupported("default of %s" % where)
+    return None, d
+
+
 def scalar_arg(conv, name, var, t, kind, d, segs, fail):
     """Emit the parsing of one path/query parameter; on a validation error run `fail`. Returns the argument text."""
+    # where the value comes from: query string, request headers (FastAPI: `x_token` -> `x-token`, any case) or cookies
+    has, get, src_s, key = {"query": ("_qhas", "_qget", "qs", name),
+                            "header": ("_hhas", "_hget", "headers", name.replace("_", "-").lower()),
+                            "cookie": ("_chas", "_cget", "headers", name)}.get(kind, (None, None, None, None))
     if kind == "path":
         src = "_pct(segs[%d], False)" % segs.index("{%s}" % name)
     elif d is None:
-        conv.emit(3, "if not _qhas(qs, %s):" % q(name))
+        conv.emit(3, "if not %s(%s, %s):" % (has, src_s, q(key)))
         conv.emit(4, fail)
-        src = "_qget(qs, %s)" % q(name)
+        src = "%s(%s, %s)" % (get, src_s, q(key))
     else:
         dv = {"int": str, "float": repr, "bool": lambda v: "true" if v else "false"}.get(t, lambda v: v)(d.value)
-        src = "(_qget(qs, %s) if _qhas(qs, %s) else String(%s))" % (q(name), q(name), q(dv))
+        src = "(%s(%s, %s) if %s(%s, %s) else String(%s))" % (get, src_s, q(key), has, src_s, q(key), q(dv))
     conv.emit(3, "var a_%s = %s" % (var, src))
     if t in ("int", "float"):
         # pydantic lax mode from a string: spaces, `_` between digits, Python float spellings, whole floats for int
@@ -754,7 +847,7 @@ def convert(src):
         if isinstance(s, (ast.Import, ast.ImportFrom)):
             mod = s.module if isinstance(s, ast.ImportFrom) else None
             names = {a.name for a in s.names}
-            if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException", "Depends", "Request"}:
+            if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException", "Depends", "Request", "Header", "Cookie"}:
                 continue
             if mod in ("fastapi.responses", "starlette.responses") and names <= {"JSONResponse"}:
                 continue
@@ -847,6 +940,10 @@ def convert(src):
         raise Unsupported("Depends on an unknown function %s" % sorted(dep_names - set(deps)))
     plain = [s for s in plain if s.name not in deps]
     dep_params = {}
+    uses_headers = any(source_of(d, ann_type(a.annotation) if a.annotation is not None else None, a.arg)[0]
+                       for _r, fn in routes
+                       for a, d in zip(fn.args.args, [None] * (len(fn.args.args) - len(fn.args.defaults)) + list(fn.args.defaults))
+                       if isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id in ("Header", "Cookie"))
     for s in deps.values():
         a = s.args
         if a.vararg or a.kwarg or a.kwonlyargs or s.decorator_list:
@@ -857,14 +954,14 @@ def convert(src):
             t = ann_type(x.annotation) if x.annotation is not None else None
             if t not in ("int", "str", "float", "bool") or dep_of(d):
                 raise Unsupported("parameter %s of dependency %s (int/float/bool/str only)" % (x.arg, s.name))
-            if d is not None and not (isinstance(d, ast.Constant) and type(d.value).__name__ == t):
-                raise Unsupported("default of %s" % x.arg)
-            ps.append((x.arg, t, d))
+            k, d = source_of(d, t, x.arg)
+            ps.append((x.arg, t, d, k))
         rt = ann_type(s.returns) if s.returns else None
         if rt not in ("int", "str", "float", "bool"):
             raise Unsupported("dependency %s must return int/float/bool/str" % s.name)
         dep_params[s.name] = ps
         funcs[s.name] = ([p[1] for p in ps], rt)
+        uses_headers = uses_headers or any(p[3] for p in ps)
 
     # signatures: plain helpers as in py2mojo; handlers return the "STATUS BODY" string
     for s in plain:
@@ -970,15 +1067,14 @@ def convert(src):
             t = ann_type(a.annotation) if a.annotation is not None else None
             if t not in ("int", "str", "float", "bool"):
                 raise Unsupported("parameter %s of %s (int/float/bool/str only)" % (a.arg, fn.name))
-            if d is not None and not (isinstance(d, ast.Constant) and type(d.value).__name__ == t):
-                raise Unsupported("default of %s" % a.arg)
-            params.append((a.arg, t, "path" if a.arg in pnames else "query", d))
+            k, d = source_of(d, t, a.arg)
+            params.append((a.arg, t, k or ("path" if a.arg in pnames else "query"), d))
         for p in params:
             if p[2] == "dep":
-                for x, _t, _d in dep_params[p[3]]:
+                for x, _t, _d, _k in dep_params[p[3]]:
                     if x in [q_[0] for q_ in params if q_[2] != "dep"]:
                         raise Unsupported("%s is both a parameter of %s and of dependency %s" % (x, fn.name, p[3]))
-        used = {x for p in params if p[2] == "dep" for x, _t, _d in dep_params[p[3]]}
+        used = {x for p in params if p[2] == "dep" for x, _t, _d, _k in dep_params[p[3]]}
         for pn in pnames:
             if pn not in [p[0] for p in params] and pn not in used:
                 raise Unsupported("path param %s has no argument" % pn)
@@ -1000,7 +1096,8 @@ def convert(src):
         infos.append((method, segs, params, hname))
 
     # router
-    conv.emit(0, "def handle(method: String, target: String, body: String) raises -> String:")
+    conv.emit(0, "def handle(method: String, target: String, body: String%s) raises -> String:"
+              % (", headers: String" if uses_headers else ""))
     conv.emit(1, "var qi = _find(target, \"?\", 0)")
     conv.emit(1, "var path = target if qi < 0 else _slice(target, 0, qi)")
     if any(kind == "query" for _m, _s, ps, _h in infos for _n, _t, kind, _d in ps):
@@ -1026,8 +1123,8 @@ def convert(src):
                 continue
             done.add(d)
             conv.emit(3, "var ok_%s = True" % d)
-            dargs = [scalar_arg(conv, x, "%s_%s" % (d, x), xt, "path" if "{%s}" % x in segs else "query", xd, segs,
-                                "ok_%s = False" % d) for x, xt, xd in dep_params[d]]
+            dargs = [scalar_arg(conv, x, "%s_%s" % (d, x), xt, xk or ("path" if "{%s}" % x in segs else "query"), xd,
+                                segs, "ok_%s = False" % d) for x, xt, xd, xk in dep_params[d]]
             zero = {"int": "0", "float": "0.0", "str": 'String("")', "bool": "False"}[t]
             conv.emit(3, "var dv_%s = %s" % (d, zero))
             conv.emit(3, "if not ok_%s:" % d)
@@ -1132,9 +1229,12 @@ def convert(src):
     conv.emit(0, "")
     conv.emit(0, "def main() raises:")
     for r in requests:
-        m, t, b = (r + ("",))[:3]
-        shown = "%s %s" % (m, t) + (" " + b if b else "")
-        conv.emit(1, "print(%s, handle(%s, %s, %s))" % (q(shown), q(m), q(t), q(b)))
+        m, t, b, hd = (tuple(r) + ("", {})[len(r) - 2:])[:4]
+        if hd and not uses_headers:
+            raise Unsupported("REQUESTS with headers but no Header()/Cookie() parameter")
+        shown = "%s %s" % (m, t) + (" " + b if b else "") + "".join(" [%s: %s]" % kv for kv in hd.items())
+        hs = "".join("%s: %s\n" % (k.lower(), v) for k, v in hd.items())
+        conv.emit(1, "print(%s, handle(%s, %s, %s%s))" % (q(shown), q(m), q(t), q(b), (", " + q(hs)) if uses_headers else ""))
     for name in sorted(conv.need, reverse=True):  # py2mojo runtime helpers used by handler bodies
         conv.lines[1:1] = [""] + PY_HELPERS[name].split("\n") + [""]
     out = "\n".join(conv.lines).rstrip() + "\n"

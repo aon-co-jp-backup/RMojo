@@ -117,6 +117,78 @@ def _pct(s: String, plus: Bool) raises -> String:
     return out
 
 
+def _hfind(hs: String, name: String) -> Int:
+    """Start of the value of the first header line `name: value` (names are lower-case), or -1."""
+    var start = 0
+    var n = hs.byte_length()
+    while start < n:
+        var e = _find(hs, "\n", start)
+        if e < 0:
+            e = n
+        var c = _find(hs, ": ", start)
+        if c >= 0 and c < e and _slice(hs, start, c) == name:
+            return c + 2
+        start = e + 1
+    return -1
+
+
+def _hhas(hs: String, name: String) -> Bool:
+    return _hfind(hs, name) >= 0
+
+
+def _hget(hs: String, name: String) -> String:
+    var v = _hfind(hs, name)
+    if v < 0:
+        return String("")
+    var e = _find(hs, "\n", v)
+    return _slice(hs, v, e if e >= 0 else hs.byte_length())
+
+
+def _strip(s: String) -> String:
+    var a = 0
+    var z = s.byte_length()
+    while a < z and _slice(s, a, a + 1) == " ":
+        a += 1
+    while z > a and _slice(s, z - 1, z) == " ":
+        z -= 1
+    return _slice(s, a, z)
+
+
+def _cookie(hs: String, name: String, want: Bool) -> String:
+    """Starlette's cookie_parser: `;`-separated `key=value` chunks, stripped; the last one wins.
+    want=False answers "1"/"" for presence."""
+    var found = False
+    var out = String("")
+    if not _hhas(hs, "cookie"):
+        return String("")
+    var v = _hget(hs, "cookie")
+    var start = 0
+    var n = v.byte_length()
+    while start <= n:
+        var e = _find(v, ";", start)
+        if e < 0:
+            e = n
+        var chunk = _slice(v, start, e)
+        var eq = _find(chunk, "=", 0)
+        var key = _strip(_slice(chunk, 0, eq)) if eq >= 0 else String("")
+        var val = _strip(_slice(chunk, eq + 1, chunk.byte_length())) if eq >= 0 else _strip(chunk)
+        if key == name:
+            found = True
+            out = val
+        start = e + 1
+    if not want:
+        return String("1") if found else String("")
+    return out
+
+
+def _chas(hs: String, name: String) -> Bool:
+    return _cookie(hs, name, False) == "1"
+
+
+def _cget(hs: String, name: String) -> String:
+    return _cookie(hs, name, True)
+
+
 def _split_amp(qs: String) -> List[String]:
     var out = List[String]()
     var cur = String("")

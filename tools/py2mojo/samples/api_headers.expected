@@ -1,0 +1,14 @@
+GET /whoami [User-Agent: mojo-test/1.0] 200 {"agent":"mojo-test/1.0","debug":false,"session":""}
+GET /whoami [User-Agent: a] [X-Debug: yes] [Cookie: session=abc123] 200 {"agent":"a","debug":true,"session":"abc123"}
+GET /whoami [user-agent: b] [x-debug: maybe] 422
+GET /whoami [User-Agent: c] [Cookie: a=1; session = s2 ;b=2] 200 {"agent":"c","debug":false,"session":"s2"}
+GET /whoami [User-Agent: d] [Cookie: session=x; session=y] 200 {"agent":"d","debug":false,"session":"y"}
+GET /limits [X-Rate: 5] 200 {"rate":10,"theme":"light","visits":1}
+GET /limits [X-Rate:  7 ] [Cookie: theme=dark; visits=41] 200 {"rate":14,"theme":"dark","visits":42}
+GET /limits [X-Rate: 5] [Cookie: visits=many] 422
+GET /limits [X-Rate: x] 422
+GET /limits 422
+GET /secret [X-API-Key: k-123] 200 {"ok":true,"lang":"en"}
+GET /secret [X-API-Key: k-123] [Lang: ja] 200 {"ok":true,"lang":"ja"}
+GET /secret [X-API-Key: nope] 401 {"detail":"bad api key"}
+GET /secret 422
