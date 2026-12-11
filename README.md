@@ -809,3 +809,8 @@ English: fastapi2mojo matches escaped keys and keeps duplicate keys at their fir
 日本語: fastapi2mojo が、壊れた JSON の 422 を本物の FastAPI と同じ詳細(Python json のエラー文と文字位置、BOM 付きも)で返す。見本 api_badjson(25件)を追加。実測: 実 Mojo で全40本一致、RMojo(rmojo run)も40本一致、単体13件成功。未確認: 2^53 超の整数。
 English: fastapi2mojo now answers malformed JSON with FastAPI's exact 422 detail (Python json message and character position, BOM handled); sample api_badjson (25 requests) added. Measured: 40/40 match on real Mojo and on RMojo, 13 unit tests pass. Unverified: integers above 2^53.
 再開 / Resume: aon-co-jp/RMojo の PORTING.md 末尾を読み、2^53 超の整数や他言語変換を確認なしで進める。実測してから完了、秘密なし、新RESTなし、日本語のみ。
+
+## 2026-12-12 追記: 64ビットを超える整数の調査 / Integers beyond 64 bits (measured limit)
+日本語: 実 FastAPI は Python の多倍長整数で答える(例 /n/4611686018427387904 の twice=9223372036854775808、20桁超の値も可)。Mojo の Int は64ビットで、2倍の桁あふれは -9223372036854775808 に回り、9223372036854775808 の解析は例外になる(実測)。再現には多倍長整数の実装が要るため未対応=既知の制限(見本は追加せず)。次は多倍長整数の最小実装(加減乗・文字列変換)か、範囲外の入力を 422/明示エラーで拒否する案。
+English: Real FastAPI answers with Python big integers (e.g. twice=9223372036854775808, even 30-digit values). Mojo's Int is 64-bit: doubling wraps to -9223372036854775808 and parsing 9223372036854775808 raises (measured). Matching needs a big-integer implementation, so this is a known limit (no sample added). Next: a minimal big-int (add/sub/mul/to-string) or explicit rejection of out-of-range input.
+再開 / Resume: RMojo の PORTING.md 末尾を読み、多倍長整数か他言語変換を確認なしで進める。実測してから完了、秘密なし、新RESTなし、日本語のみ。
