@@ -144,6 +144,17 @@ class Refuses(unittest.TestCase):
         out = fastapi2mojo.convert(head + "class M(BaseModel):\n    x: int = 3\n@app.post('/m')\ndef m(b: M):\n    return {'x': b.x}\nREQUESTS = [('POST', '/m', '{}')]\n")
         self.assertIn("def h_m(b__x: Int) raises -> String:", out)
 
+    def test_depends_limits(self):
+        head = "from fastapi import Depends, FastAPI\napp = FastAPI()\n"
+        ok = head + "def d(n: int = 1) -> int:\n    return n\n@app.get('/a')\ndef a(x: int = Depends(d)):\n    return {'x': x}\nREQUESTS = []\n"
+        self.assertIn("dv_d = d(", fastapi2mojo.convert(ok))
+        for bad in (ok.replace("-> int", "-> str"),                       # return type differs from the parameter
+                    ok.replace("def d(n: int = 1) -> int:\n    return n", "def d(xs: list[int]) -> int:\n    return 1"),
+                    ok.replace("x: int = Depends(d)", "n: int, x: int = Depends(d)"),   # same name in both
+                    ok.replace("Depends(d)", "Depends(nope)")):
+            with self.assertRaises(Unsupported):
+                fastapi2mojo.convert(bad)
+
     def test_route_shape(self):
         out = fastapi2mojo.convert("from rfastapi import FastAPI\napp = FastAPI()\n@app.get('/a/{k}')\ndef a(k: int):\n    return {'k': k}\nREQUESTS = [('GET', '/a/1')]\n")
         self.assertIn('def h_a(k: Int) raises -> String:', out)

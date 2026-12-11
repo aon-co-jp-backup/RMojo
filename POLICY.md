@@ -424,3 +424,17 @@
 - Not supported (stopped explicitly): non-ASCII characters written as `%XX` (raises). `inf`/`nan` were left out of the sample because FastAPI fails to render them as JSON.
 - **Measured**: **all 27 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_params` (29 requests); API samples are compared with the real FastAPI output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.
 - Next: `Depends`, exception handlers.
+
+## 2026-12-11 追記(30): `Depends`(依存性) / `Depends` (dependencies)
+**日本語**:
+- `fastapi2mojo.py`: `x: T = Depends(fn)` に対応。`fn` は素の関数で、引数はクエリ・パス引数(int/float/bool/str、既定値可)、戻り値は int/float/bool/str。`raise HTTPException(...)` で要求を止められる(生成コードでは目印つきの `Error` にし、経路側で応答に戻す)。
+- **FastAPI と同じ順序**(本物の FastAPI 0.166.0 で実測): 依存性を引数の順に先に解決し、各依存性は自分の引数を検証して、正しければ実行する(その HTTPException がそのまま応答)。検証の誤りはためておき、すべての依存性の後で 422。経路自身の引数はその後に検証する。そのため `/users/x/report`(経路の int が不正、token なし)は 422 ではなく依存性の 401、`token=bad&limit=x` は 403 になる。同じ依存性を2回使っても1回だけ呼ぶ(FastAPI の既定のキャッシュ)。
+- **拒否**: 依存性の戻り値の型と引数の注釈が違う、依存性の引数が int/float/bool/str 以外、同じ名前が経路と依存性の両方の引数にある、未定義の関数、依存性の入れ子、`yield` を使う依存性・クラスの依存性。
+- **実測**: 新しい見本 `api_deps`(21要求: 既定値、lax の `2.0`、400/401/403/404、複数の依存性、依存性と経路の引数の誤りの順序)を含む**全28見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH**(API の見本は本物の FastAPI の出力と比較)。`test_py2mojo.py` は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(依存性の拒否の試験を追加)。RMojo 本体は変更なし。
+- 次: 例外ハンドラー(`@app.exception_handler`)。
+**English**:
+- `fastapi2mojo.py`: `x: T = Depends(fn)` is supported. `fn` is a plain function whose parameters are query/path parameters (int/float/bool/str, defaults allowed) and which returns int/float/bool/str. It may stop the request with `raise HTTPException(...)` (the generated code raises a marked `Error`, and the router turns it back into the response).
+- **Same order as FastAPI** (measured against the real FastAPI 0.166.0): dependencies are solved first, in parameter order; each validates its own parameters and runs if they are valid (its HTTPException is the response). Validation errors are collected and answered with 422 after all dependencies; the route's own parameters are validated afterwards. So `/users/x/report` (bad route int, no token) gives the dependency's 401 rather than 422, and `token=bad&limit=x` gives 403. A dependency used twice runs once (FastAPI's default cache).
+- **Refused**: a parameter annotation that differs from the dependency's return type, dependency parameters other than int/float/bool/str, a name used by both the route and a dependency, unknown functions, nested dependencies, `yield` dependencies and class dependencies.
+- **Measured**: **all 28 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo**, including the new `api_deps` (21 requests: defaults, the lax `2.0`, 400/401/403/404, several dependencies, the ordering of dependency and route parameter errors); API samples are compared with the real FastAPI output. `test_py2mojo.py` passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests for dependencies added). RMojo itself is unchanged.
+- Next: exception handlers (`@app.exception_handler`).

@@ -1,0 +1,21 @@
+GET /items 200 {"size":10,"offset":0}
+GET /items?limit=5 200 {"size":5,"offset":0}
+GET /items?limit=5&big=yes 200 {"size":50,"offset":0}
+GET /items?limit=0 400 {"detail":"limit must be positive"}
+GET /items?limit=x 422
+GET /items?limit=0&offset=x 400 {"detail":"limit must be positive"}
+GET /items?offset=3&limit=2.0 200 {"size":2,"offset":3}
+GET /me 401 {"detail":"not authenticated"}
+GET /me?token=s3cret 200 {"user":"alice"}
+GET /me?token=nope 403 {"detail":"bad token"}
+GET /me?token=admin 200 {"user":"admin"}
+GET /users/1/report?token=s3cret 200 {"uid":1,"by":"alice","size":10,"half":0.5}
+GET /users/2/report?token=s3cret 404 {"detail":"no such report"}
+GET /users/2/report?token=admin&limit=3&scale=5 200 {"uid":2,"by":"admin","size":3,"half":2.5}
+GET /users/2/report?limit=3 401 {"detail":"not authenticated"}
+GET /users/x/report?token=admin 422
+GET /users/x/report 401 {"detail":"not authenticated"}
+GET /users/1/report?token=admin&limit=x 422
+GET /users/1/report?token=bad&limit=x 403 {"detail":"bad token"}
+GET /users/1/report?token=admin&limit=0 400 {"detail":"limit must be positive"}
+GET /users/1/report?token=admin&scale=abc 422

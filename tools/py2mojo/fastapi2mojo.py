@@ -639,7 +639,24 @@ class RouteConv(Conv):
             raise Unsupported("model object %s used as a whole (only its fields)" % n.id)
         return super().expr(n, env, want)
 
+    def http_exc(self, s, env):
+        kw = {k.arg: k.value for k in s.exc.keywords}
+        args = list(s.exc.args)
+        code = kw.get("status_code", args[0] if args else None)
+        detail = kw.get("detail", args[1] if len(args) > 1 else None)
+        if not (isinstance(code, ast.Constant) and isinstance(code.value, int)):
+            raise Unsupported("HTTPException status must be a literal int")
+        if detail is None:
+            raise Unsupported("HTTPException without detail")
+        txt, t = self.expr(detail, env)
+        return 'String("%d {\\"detail\\":") + %s + String("}")' % (code.value, json_of(txt, t))
+
     def stmt(self, s, env, ind):
+        if getattr(self, "in_dep", False) and isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) \
+                and isinstance(s.exc.func, ast.Name) and s.exc.func.id == "HTTPException":
+            # a dependency stops the request: the router turns this marker back into the response
+            self.emit(ind, 'raise Error(String("!http ") + %s)' % self.http_exc(s, env))
+            return
         if not self.in_handler:
             return super().stmt(s, env, ind)
         if isinstance(s, ast.Return) and s.value is not None:
@@ -659,20 +676,37 @@ class RouteConv(Conv):
             return
         if isinstance(s, ast.Raise) and isinstance(s.exc, ast.Call) and isinstance(s.exc.func, ast.Name) \
                 and s.exc.func.id == "HTTPException":
-            kw = {k.arg: k.value for k in s.exc.keywords}
-            args = list(s.exc.args)
-            code = kw.get("status_code", args[0] if args else None)
-            detail = kw.get("detail", args[1] if len(args) > 1 else None)
-            if not (isinstance(code, ast.Constant) and isinstance(code.value, int)):
-                raise Unsupported("HTTPException status must be a literal int")
-            if detail is None:
-                raise Unsupported("HTTPException without detail")
-            txt, t = self.expr(detail, env)
-            self.emit(ind, 'return String("%d {\\"detail\\":") + %s + String("}")' % (code.value, json_of(txt, t)))
+            self.emit(ind, "return " + self.http_exc(s, env))
             return
         if isinstance(s, ast.Return):
             raise Unsupported("handler returning None")
         return super().stmt(s, env, ind)
+
+
+def scalar_arg(conv, name, var, t, kind, d, segs, fail):
+    """Emit the parsing of one path/query parameter; on a validation error run `fail`. Returns the argument text."""
+    if kind == "path":
+        src = "_pct(segs[%d], False)" % segs.index("{%s}" % name)
+    elif d is None:
+        conv.emit(3, "if not _qhas(qs, %s):" % q(name))
+        conv.emit(4, fail)
+        src = "_qget(qs, %s)" % q(name)
+    else:
+        dv = {"int": str, "float": repr, "bool": lambda v: "true" if v else "false"}.get(t, lambda v: v)(d.value)
+        src = "(_qget(qs, %s) if _qhas(qs, %s) else String(%s))" % (q(name), q(name), q(dv))
+    conv.emit(3, "var a_%s = %s" % (var, src))
+    if t in ("int", "float"):
+        # pydantic lax mode from a string: spaces, `_` between digits, Python float spellings, whole floats for int
+        conv.emit(3, "var n_%s = _lax_text(a_%s, %s)" % (var, var, "True" if t == "int" else "False"))
+        conv.emit(3, "if n_%s == \"!bad\":" % var)
+        conv.emit(4, fail)
+        return "%s(n_%s)" % ("atol" if t == "int" else "atof", var)  # used only once validation passed
+    if t == "bool":
+        conv.emit(3, "var n_%s = _lax_btext(a_%s)" % (var, var))
+        conv.emit(3, "if n_%s == \"!bad\":" % var)
+        conv.emit(4, fail)
+        return "n_%s == \"1\"" % var
+    return "a_%s" % var
 
 
 def route_of(fn):
@@ -692,7 +726,7 @@ def convert(src):
         if isinstance(s, (ast.Import, ast.ImportFrom)):
             mod = s.module if isinstance(s, ast.ImportFrom) else None
             names = {a.name for a in s.names}
-            if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException"}:
+            if mod in ("fastapi", "rfastapi") and names <= {"FastAPI", "HTTPException", "Depends"}:
                 continue
             if mod == "pydantic" and names <= {"BaseModel"}:
                 continue
@@ -752,6 +786,39 @@ def convert(src):
     if requests is None:
         raise Unsupported("REQUESTS list missing")
 
+    # dependencies: `x: T = Depends(fn)` where fn is a plain function whose parameters are query/path
+    # parameters (defaults allowed) and that returns a scalar; it may raise HTTPException
+    def dep_of(d):
+        if isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == "Depends":
+            if len(d.args) != 1 or d.keywords or not isinstance(d.args[0], ast.Name):
+                raise Unsupported("Depends(...) form %s" % ast.unparse(d))
+            return d.args[0].id
+        return None
+    dep_names = {dep_of(d) for _r, fn in routes for d in fn.args.defaults if dep_of(d)}
+    deps = {s.name: s for s in plain if s.name in dep_names}
+    if dep_names - set(deps):
+        raise Unsupported("Depends on an unknown function %s" % sorted(dep_names - set(deps)))
+    plain = [s for s in plain if s.name not in deps]
+    dep_params = {}
+    for s in deps.values():
+        a = s.args
+        if a.vararg or a.kwarg or a.kwonlyargs or s.decorator_list:
+            raise Unsupported("dependency shape of %s" % s.name)
+        dd = [None] * (len(a.args) - len(a.defaults)) + list(a.defaults)
+        ps = []
+        for x, d in zip(a.args, dd):
+            t = ann_type(x.annotation) if x.annotation is not None else None
+            if t not in ("int", "str", "float", "bool") or dep_of(d):
+                raise Unsupported("parameter %s of dependency %s (int/float/bool/str only)" % (x.arg, s.name))
+            if d is not None and not (isinstance(d, ast.Constant) and type(d.value).__name__ == t):
+                raise Unsupported("default of %s" % x.arg)
+            ps.append((x.arg, t, d))
+        rt = ann_type(s.returns) if s.returns else None
+        if rt not in ("int", "str", "float", "bool"):
+            raise Unsupported("dependency %s must return int/float/bool/str" % s.name)
+        dep_params[s.name] = ps
+        funcs[s.name] = ([p[1] for p in ps], rt)
+
     # signatures: plain helpers as in py2mojo; handlers return the "STATUS BODY" string
     for s in plain:
         if s.args.defaults or s.args.vararg or s.args.kwarg:
@@ -770,6 +837,11 @@ def convert(src):
     from py2mojo import emit_function
     for s in plain:
         emit_function(conv, s)
+    conv.in_dep = True
+    for s in deps.values():
+        s.args.defaults = []  # the router passes every value
+        emit_function(conv, s)
+    conv.in_dep = False
 
     infos = []
     conv.in_handler = True
@@ -783,6 +855,12 @@ def convert(src):
         params = []
         body_vars = {}
         for a, d in zip(args.args, defaults):
+            if dep_of(d):
+                t = ann_type(a.annotation) if a.annotation is not None else None
+                if t != funcs[dep_of(d)][1]:
+                    raise Unsupported("%s: Depends(%s) returns %s" % (a.arg, dep_of(d), funcs[dep_of(d)][1]))
+                params.append((a.arg, t, "dep", dep_of(d)))
+                continue
             if isinstance(a.annotation, ast.Name) and a.annotation.id in models:
                 if body_vars or d is not None:
                     raise Unsupported("several body models / body default in %s" % fn.name)
@@ -795,8 +873,14 @@ def convert(src):
             if d is not None and not (isinstance(d, ast.Constant) and type(d.value).__name__ == t):
                 raise Unsupported("default of %s" % a.arg)
             params.append((a.arg, t, "path" if a.arg in pnames else "query", d))
+        for p in params:
+            if p[2] == "dep":
+                for x, _t, _d in dep_params[p[3]]:
+                    if x in [q_[0] for q_ in params if q_[2] != "dep"]:
+                        raise Unsupported("%s is both a parameter of %s and of dependency %s" % (x, fn.name, p[3]))
+        used = {x for p in params if p[2] == "dep" for x, _t, _d in dep_params[p[3]]}
         for pn in pnames:
-            if pn not in [p[0] for p in params]:
+            if pn not in [p[0] for p in params] and pn not in used:
                 raise Unsupported("path param %s has no argument" % pn)
         hname = "h_" + fn.name
         sig = []
@@ -832,6 +916,33 @@ def convert(src):
         conv.emit(2, "path_matched = True")
         conv.emit(2, "if method == %s:" % q(method))
         call = []
+        # FastAPI solves dependencies first: each one validates its own parameters and, when they are valid,
+        # runs (an HTTPException from it is the response); errors are collected and answered as one 422 later
+        done = set()
+        if any(k == "dep" for _n, _t, k, _d in params):
+            conv.emit(3, "var bad = False")
+        for name, t, kind, d in params:
+            if kind != "dep" or d in done:
+                continue
+            done.add(d)
+            conv.emit(3, "var ok_%s = True" % d)
+            dargs = [scalar_arg(conv, x, "%s_%s" % (d, x), xt, "path" if "{%s}" % x in segs else "query", xd, segs,
+                                "ok_%s = False" % d) for x, xt, xd in dep_params[d]]
+            zero = {"int": "0", "float": "0.0", "str": 'String("")', "bool": "False"}[t]
+            conv.emit(3, "var dv_%s = %s" % (d, zero))
+            conv.emit(3, "if not ok_%s:" % d)
+            conv.emit(4, "bad = True")
+            conv.emit(3, "else:")
+            conv.emit(4, "try:")
+            conv.emit(5, "dv_%s = %s(%s)" % (d, d, ", ".join(dargs)))
+            conv.emit(4, "except _e:")
+            conv.emit(5, "var m = String(_e)")
+            conv.emit(5, "if _slice(m, 0, 6) == \"!http \":")
+            conv.emit(6, "return _slice(m, 6, m.byte_length())")
+            conv.emit(5, "raise Error(m)")
+        if done:
+            conv.emit(3, "if bad:")
+            conv.emit(4, "return String(\"422\")")
         for name, t, kind, d in params:
             if kind == "body":
                 # pydantic (lax mode) as far as these samples need: int accepts a JSON integer or a quoted integer,
@@ -900,31 +1011,10 @@ def convert(src):
                         conv.emit(4, "%s = u == \"1\"" % v)
                     call.append(v)
                 continue
-            if kind == "path":
-                src = "_pct(segs[%d], False)" % segs.index("{%s}" % name)
-            else:
-                if d is None:
-                    conv.emit(3, "if not _qhas(qs, %s):" % q(name))
-                    conv.emit(4, "return String(\"422\")")
-                    src = "_qget(qs, %s)" % q(name)
-                else:
-                    dv = {"int": str, "float": repr, "bool": lambda v: "true" if v else "false"}.get(t, lambda v: v)(d.value)
-                    src = "(_qget(qs, %s) if _qhas(qs, %s) else String(%s))" % (q(name), q(name), q(dv))
-            conv.emit(3, "var a_%s = %s" % (name, src))
-            if t in ("int", "float"):
-                # pydantic lax mode from a string (as for quoted JSON numbers): spaces, `_` between digits,
-                # whole floats for int
-                conv.emit(3, "var n_%s = _lax_text(a_%s, %s)" % (name, name, "True" if t == "int" else "False"))
-                conv.emit(3, "if n_%s == \"!bad\":" % name)
-                conv.emit(4, "return String(\"422\")")
-                call.append("%s(n_%s)" % ("atol" if t == "int" else "atof", name))
-            elif t == "bool":
-                conv.emit(3, "var n_%s = _lax_btext(a_%s)" % (name, name))
-                conv.emit(3, "if n_%s == \"!bad\":" % name)
-                conv.emit(4, "return String(\"422\")")
-                call.append("n_%s == \"1\"" % name)
-            else:
-                call.append("a_%s" % name)
+            if kind == "dep":
+                call.append("dv_%s" % d)
+                continue
+            call.append(scalar_arg(conv, name, name, t, kind, d, segs, 'return String("422")'))
         conv.emit(3, "return %s(%s)" % (hname, ", ".join(call)))
     conv.emit(1, "if path_matched:")
     conv.emit(2, 'return String("405 {\\"detail\\":\\"Method Not Allowed\\"}")')
