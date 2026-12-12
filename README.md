@@ -816,3 +816,7 @@ English: fastapi2mojo now answers malformed JSON with FastAPI's exact 422 detail
 日本語: 実 FastAPI は Python の多倍長整数で答える(例 /n/4611686018427387904 の twice=9223372036854775808、20桁超の値も可)。Mojo の Int は64ビットで、2倍の桁あふれは -9223372036854775808 に回り、9223372036854775808 の解析は例外になる(実測)。再現には多倍長整数の実装が要るため未対応=既知の制限(見本は追加せず)。次は多倍長整数の最小実装(加減乗・文字列変換)か、範囲外の入力を 422/明示エラーで拒否する案。
 English: Real FastAPI answers with Python big integers (e.g. twice=9223372036854775808, even 30-digit values). Mojo's Int is 64-bit: doubling wraps to -9223372036854775808 and parsing 9223372036854775808 raises (measured). Matching needs a big-integer implementation, so this is a known limit (no sample added). Next: a minimal big-int (add/sub/mul/to-string) or explicit rejection of out-of-range input.
 再開 / Resume: RMojo の PORTING.md 末尾を読み、多倍長整数か他言語変換を確認なしで進める。実測してから完了、秘密なし、新RESTなし、日本語のみ。
+
+## 2026-12-12 RMojoから呼ぶ見本 / Sample: calling RPoRea from Mojo
+`examples/rporea_page.mojo` は RPoRea の C ABI(`rporea_page`)を呼び、Reaxt の SSR ページを配信する。実 Mojo 1.2(WSL Ubuntu-24.04)で `page rc: 0 / status: 200 / ALL OK` を確認。py2mojo には FFI 対応がなく手書き Mojo。実行: `RPOREA_LIB=<librporea_ffi.so> mojo examples/rporea_page.mojo`。
+`examples/rporea_page.mojo` calls RPoRea's C ABI (`rporea_page`) and serves a Reaxt SSR page; verified on real Mojo 1.2 (ALL OK). Hand-written because py2mojo has no FFI mapping.
