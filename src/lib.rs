@@ -2430,7 +2430,7 @@ impl<'p> Vm<'p> {
                 V::N
             }
             "int" => match a.first() {
-                Some(V::F(f)) if f.is_finite() && f.abs() < 9.2e18 => V::I(f.trunc() as i64),
+                Some(V::F(f)) if *f >= -9223372036854775808.0 && *f < 9223372036854775808.0 => V::I(f.trunc() as i64),
                 Some(V::I(i)) => V::I(*i),
                 Some(V::B(b)) => V::I(*b as i64),
                 Some(V::S(s)) => V::I(s.trim().parse::<i64>().map_err(|_| format!("ValueError: invalid literal for int(): '{s}'"))?),

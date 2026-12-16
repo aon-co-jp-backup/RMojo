@@ -690,6 +690,14 @@ def _bint(raw: String, loc: String) raises -> String:
         return _berr("int_type", loc, "Input should be a valid integer", _jcanon(raw))
     if k == "str":
         return _berr("int_parsing", loc, "Input should be a valid integer, unable to parse string as an integer", _jcanon(raw))
+    if raw == "NaN" or raw == "Infinity" or raw == "-Infinity":
+        return _berr("finite_number", loc, "Input should be a finite number", _jcanon(raw))
+    if _is_num(raw):
+        var f = atof(raw)
+        if f - f != 0.0:
+            return _berr("finite_number", loc, "Input should be a finite number", _jcanon(raw))
+        if f >= 9223372036854775808.0 or f <= -9223372036854775808.0:
+            return _berr("int_parsing_size", loc, "Unable to parse input string as an integer, exceeded maximum size", _jcanon(raw))
     return _berr("int_from_float", loc, "Input should be a valid integer, got a number with a fractional part", _jcanon(raw))
 
 
@@ -917,14 +925,49 @@ def _lax_text(t: String, want_int: Bool) raises -> String:
         if c >= 128:
             return String("!bad")
         if c == 95:
+            if want_int and u.find(".") >= 0:
+                return String("!bad")
             if k == a or k + 1 >= z or Int(b[k - 1]) < 48 or Int(b[k - 1]) > 57 or Int(b[k + 1]) < 48 or Int(b[k + 1]) > 57:
                 return String("!bad")
             continue
         u += String(t[byte=k:k + 1])
+    if want_int:
+        return _int_text(u)
     var v = _pynorm(u)
     if v == "!bad":
         return v
     return _lax_fin(v, want_int)
+
+
+def _int_text(u: String) -> String:
+    """pydantic int from a string: [+-]digits[.000], no exponent; exact beyond 2^53. "!bad" otherwise."""
+    var b = u.as_bytes()
+    var n = len(b)
+    var i = 0
+    var neg = False
+    if i < n and (Int(b[i]) == 43 or Int(b[i]) == 45):
+        neg = Int(b[i]) == 45
+        i += 1
+    var d0 = i
+    var ip = String("")
+    while i < n and Int(b[i]) >= 48 and Int(b[i]) <= 57:
+        if Int(b[i]) != 48 or ip.byte_length() > 0:
+            ip += String(u[byte=i:i + 1])
+        i += 1
+    if i == d0:
+        return String("!bad")
+    if i < n and Int(b[i]) == 46:
+        i += 1
+        var f0 = i
+        while i < n and Int(b[i]) == 48:
+            i += 1
+        if i == f0:
+            return String("!bad")
+    if i != n:
+        return String("!bad")
+    if ip.byte_length() == 0:
+        return String("0")
+    return (String("-") if neg else String("")) + ip
 
 
 def _pynorm(u: String) -> String:
@@ -977,7 +1020,7 @@ def _lax_fin(u: String, want_int: Bool) raises -> String:
     if not want_int or _is_int(u):
         return u
     var f = atof(u)
-    if f != f or f > 9007199254740992.0 or f < -9007199254740992.0 or f != Float64(Int(f)):
+    if f != f or f >= 9223372036854775808.0 or f <= -9223372036854775808.0 or f != Float64(Int(f)):
         return String("!bad")
     return String(Int(f))
 

@@ -1,0 +1,52 @@
+POST /b {"n": 1,} 422 {"detail":[{"type":"json_invalid","loc":["body",8],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting property name enclosed in double quotes"}}]}
+POST /b [1,] 422 {"detail":[{"type":"json_invalid","loc":["body",3],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}
+POST /b [1 2] 422 {"detail":[{"type":"json_invalid","loc":["body",3],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting ',' delimiter"}}]}
+POST /b {"a" 1} 422 {"detail":[{"type":"json_invalid","loc":["body",5],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting ':' delimiter"}}]}
+POST /b {1: 2} 422 {"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting property name enclosed in double quotes"}}]}
+POST /b {"a": } 422 {"detail":[{"type":"json_invalid","loc":["body",6],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}
+POST /b "abc 422 {"detail":[{"type":"json_invalid","loc":["body",0],"msg":"JSON decode error","input":{},"ctx":{"error":"Unterminated string starting at"}}]}
+POST /b "a\x" 422 {"detail":[{"type":"json_invalid","loc":["body",2],"msg":"JSON decode error","input":{},"ctx":{"error":"Invalid \\escape"}}]}
+POST /b "a\u12" 422 {"detail":[{"type":"json_invalid","loc":["body",3],"msg":"JSON decode error","input":{},"ctx":{"error":"Invalid \\uXXXX escape"}}]}
+POST /b "a	b" 422 {"detail":[{"type":"json_invalid","loc":["body",2],"msg":"JSON decode error","input":{},"ctx":{"error":"Invalid control character at"}}]}
+POST /b 1. 422 {"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error","input":{},"ctx":{"error":"Extra data"}}]}
+POST /b 01 422 {"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error","input":{},"ctx":{"error":"Extra data"}}]}
+POST /b - 422 {"detail":[{"type":"json_invalid","loc":["body",0],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}
+POST /b -Inf 422 {"detail":[{"type":"json_invalid","loc":["body",0],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}
+POST /b tru 422 {"detail":[{"type":"json_invalid","loc":["body",0],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}
+POST /b [1] x 422 {"detail":[{"type":"json_invalid","loc":["body",4],"msg":"JSON decode error","input":{},"ctx":{"error":"Extra data"}}]}
+POST /b    422 {"detail":[{"type":"json_invalid","loc":["body",2],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}
+POST /b {"é": "x 422 {"detail":[{"type":"json_invalid","loc":["body",6],"msg":"JSON decode error","input":{},"ctx":{"error":"Unterminated string starting at"}}]}
+POST /b {"é日": 1} x 422 {"detail":[{"type":"json_invalid","loc":["body",10],"msg":"JSON decode error","input":{},"ctx":{"error":"Extra data"}}]}
+POST /b { 422 {"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting property name enclosed in double quotes"}}]}
+POST /b {"a" 422 {"detail":[{"type":"json_invalid","loc":["body",4],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting ':' delimiter"}}]}
+POST /b 1e 422 {"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error","input":{},"ctx":{"error":"Extra data"}}]}
+POST /b NaN1 422 {"detail":[{"type":"json_invalid","loc":["body",3],"msg":"JSON decode error","input":{},"ctx":{"error":"Extra data"}}]}
+POST /b {"n": 1, "n": 2, "s": "a", "n": 3} 200 {"n":3,"s":"a"}
+POST /b {"n": 1, "n": "x", "s": 5, "s": "ok"} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"x"}]}
+POST /b {"n": "x", "z": 1, "n": "y", "z": [1, {"q": 2, "q": 3}]} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"y"}]}
+POST /b {"n": 9007199254740993} 200 {"n":9007199254740993,"s":""}
+POST /b {"n": "9007199254740993.0"} 200 {"n":9007199254740993,"s":""}
+POST /b {"n": 1e17} 200 {"n":100000000000000000,"s":""}
+POST /b {"n": 9.3e18} 422 {"detail":[{"type":"int_parsing_size","loc":["body","n"],"msg":"Unable to parse input string as an integer, exceeded maximum size","input":9.3e+18}]}
+POST /b {"n": 1.5e300} 422 {"detail":[{"type":"int_parsing_size","loc":["body","n"],"msg":"Unable to parse input string as an integer, exceeded maximum size","input":1.5e+300}]}
+POST /b {"n": "1e20"} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"1e20"}]}
+POST /b {"n": -9223372036854775808} 200 {"n":-9223372036854775808,"s":""}
+POST /b {"n": "-12.000"} 200 {"n":-12,"s":""}
+POST /b {"n": "1e2"} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"1e2"}]}
+POST /b {"n": "1."} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"1."}]}
+POST /b {"n": ".0"} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":".0"}]}
+POST /b {"n": "+5.00"} 200 {"n":5,"s":""}
+POST /b {"n": "007.0"} 200 {"n":7,"s":""}
+POST /b {"n": "-0.0"} 200 {"n":0,"s":""}
+POST /b {"n": "1_000.0"} 200 {"n":1000,"s":""}
+POST /b {"n": "1.0_0"} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"1.0_0"}]}
+POST /b {"n": "1_0.0"} 200 {"n":10,"s":""}
+POST /b {"n": "-9223372036854775808.0"} 200 {"n":-9223372036854775808,"s":""}
+POST /b {"n": "12.001"} 422 {"detail":[{"type":"int_parsing","loc":["body","n"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"12.001"}]}
+POST /b {"n": 9223372036854774784.0} 200 {"n":9223372036854774784,"s":""}
+POST /b {"n": 9.223372036854775807e18} 422 {"detail":[{"type":"int_parsing_size","loc":["body","n"],"msg":"Unable to parse input string as an integer, exceeded maximum size","input":9.223372036854776e+18}]}
+POST /b {"n": -9.223372036854775808e18} 422 {"detail":[{"type":"int_parsing_size","loc":["body","n"],"msg":"Unable to parse input string as an integer, exceeded maximum size","input":-9.223372036854776e+18}]}
+POST /b {"n": -1e17} 200 {"n":-100000000000000000,"s":""}
+POST /b {"n": 2.5} 422 {"detail":[{"type":"int_from_float","loc":["body","n"],"msg":"Input should be a valid integer, got a number with a fractional part","input":2.5}]}
+POST /b {"n": NaN} 500 Internal Server Error
+POST /b {"n": 1e400} 500 Internal Server Error
