@@ -810,3 +810,17 @@ At `e7a52fb`, all five native module tests passed with the Git dependency on RFa
 Verify `../open-cpu` after relocation and rerun the locked native module tests.
 
 移行後は `../open-cpu` の参照先を確認し、ロックファイルを固定してネイティブモジュールを再検証します。
+
+## 2026-12-16 / Verification on drive F / F ドライブでの再検証
+
+All five native module tests passed on F with the locked dependencies, including the sibling open-cpu checkout.
+
+F ドライブで隣接する open-cpu と固定済み依存を使い、ネイティブモジュールのテスト5件が合格しました。
+
+Keep the relative path to open-cpu when moving the checkout.
+
+作業ツリー移行時も open-cpu の相対位置を維持します。
+
+~~~sh
+cargo test --locked --test native_module
+~~~
