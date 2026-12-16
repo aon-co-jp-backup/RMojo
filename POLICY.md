@@ -583,3 +583,9 @@ cargo test --locked --test native_module
 Keep RFaRea pinned to a tested revision and avoid machine-specific absolute paths.
 
 RFaRea は検証したコミットに固定し、端末固有の絶対パスを避けます。
+
+## 2026-12-16 / Verification on drive F / F ドライブでの再検証
+
+Check aliases and invalid inputs when changing the pinned RFaRea revision.
+
+RFaRea の参照コミットを変更する際は別名と不正入力も検証します。
