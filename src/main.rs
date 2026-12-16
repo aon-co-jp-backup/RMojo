@@ -1,5 +1,22 @@
+mod python_host;
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("run")
+        && args.get(2).map(String::as_str) == Some("--python")
+    {
+        if args.len() < 5 {
+            eprintln!("usage: rmojo run --python <interpreter> <trusted-file.py|file.mojo> [args...]");
+            std::process::exit(2);
+        }
+        match python_host::run(&args[3], &args[4], &args[5..]) {
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(e) => {
+                eprintln!("rmojo: Python host: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     rmojo::update::on_startup(&args); // 起動時の自動バージョンアップ(24時間に1回、切り離して確認。RMOJO_NO_UPDATE=1 で停止)
     match args.get(1).map(String::as_str) {
         Some(rmojo::update::WORKER_ARG) => {
@@ -55,7 +72,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rmojo run <file.mojo|file.py> | rmojo --version");
+            eprintln!("usage: rmojo run <file.mojo|file.py> | rmojo run --python <interpreter> <trusted-file> [args...] | rmojo --version");
             std::process::exit(2);
         }
     }

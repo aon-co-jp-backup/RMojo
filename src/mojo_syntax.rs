@@ -263,6 +263,15 @@ fn strip_params(line: &str, decl: bool) -> String {
 }
 
 pub fn to_python(src: &str) -> Result<String, String> {
+    translate(src, false)
+}
+
+/// Only the explicitly selected external Python host provides importlib.
+pub fn to_python_host(src: &str) -> Result<String, String> {
+    translate(src, true)
+}
+
+fn translate(src: &str, python_host: bool) -> Result<String, String> {
     let mut out = Vec::new();
     let mut struct_indent: Option<usize> = None;
     let mut trait_indent: Option<usize> = None;
@@ -288,6 +297,23 @@ pub fn to_python(src: &str) -> Result<String, String> {
             continue;
         }
         if t.starts_with("from ") && t.contains(" import ") || t.starts_with("import ") {
+            if python_host {
+                let import = t.split('#').next().unwrap().trim();
+                match import {
+                    "from std.python import Python" | "from python import Python" => {
+                        out.push(format!("{ind}import importlib as Python"));
+                    }
+                    "import rfastapi" => out.push(format!("{ind}{import}")),
+                    _ => return unsupported(import),
+                }
+                continue;
+            }
+            let import = t.split('#').next().unwrap().trim();
+            if matches!(import, "from std.python import Python" | "from python import Python")
+                || import == "import rfastapi" || import.starts_with("import rfastapi as ")
+            {
+                out.push(format!("{ind}{import}"));
+            }
             continue; // Mojo std imports: the supported names are builtins in RMojo
         }
         if t.starts_with("trait ") {

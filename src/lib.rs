@@ -7,6 +7,8 @@
 
 use rustpython_parser::ast::{self, Constant, Expr, Stmt};
 use rustpython_parser::Parse;
+mod native_module;
+use native_module::NativeModule;
 use std::collections::HashMap;
 use std::io::Write;
 use std::rc::Rc;
@@ -48,6 +50,7 @@ const MAX_DEPTH: usize = 20_000;
 
 #[derive(Clone, Debug)]
 enum V {
+    Module(NativeModule),
     I(i64),
     F(f64),
     B(bool),
@@ -447,6 +450,9 @@ fn cexpr(e: &Expr, sc: &mut Scope) -> R<E> {
         Expr::Attribute(a) => E::Attr(Box::new(cexpr(&a.value, sc)?), a.attr.to_string()),
         Expr::Call(c) if matches!(&*c.func, Expr::Attribute(_)) => {
             let Expr::Attribute(a) = &*c.func else { unreachable!() };
+            if !c.keywords.is_empty() {
+                return Err("TypeError: keyword arguments on methods are unsupported".into());
+            }
             let args = c.args.iter().map(|x| cexpr(x, sc)).collect::<R<Vec<_>>>()?;
             E::Method(Box::new(cexpr(&a.value, sc)?), a.attr.to_string(), args)
         }
@@ -504,6 +510,15 @@ fn cblock(body: &[Stmt], sc: &mut Scope) -> R<Vec<St>> {
     for s in body {
         match s {
             Stmt::Expr(e) => out.push(St::Expr(cexpr(&e.value, sc)?)),
+            Stmt::Import(_) | Stmt::ImportFrom(_) => {
+                for (name, module) in native_module::bindings(s)? {
+                    let value = E::Const(V::Module(module));
+                    out.push(match sc.lookup_set(&name) {
+                        Target::Local(i) => St::SetLocal(i, value),
+                        Target::Global(i) => St::SetGlobal(i, value),
+                    });
+                }
+            }
             Stmt::Pass(_) => {}
             Stmt::Break(_) => out.push(St::Break),
             Stmt::Continue(_) => out.push(St::Continue),
@@ -774,6 +789,14 @@ fn compile(src: &str) -> R<Program> {
     fn declare(stmts: &[Stmt], g: &mut HashMap<String, usize>) {
         for s in stmts {
             match s {
+                Stmt::Import(_) | Stmt::ImportFrom(_) => {
+                    if let Ok(names) = native_module::bindings(s) {
+                        for (name, _) in names {
+                            let index = g.len();
+                            g.entry(name).or_insert(index);
+                        }
+                    }
+                }
                 Stmt::Assign(a) => {
                     for t in &a.targets {
                         match t {
@@ -1478,6 +1501,7 @@ fn veq(a: &V, b: &V) -> bool {
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| veq(p, q))
         }
         (V::T(x), V::T(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| veq(p, q)),
+        (V::Module(a), V::Module(b)) => a == b,
         (V::N, V::N) => true,
         _ => compare(Cop::Eq, a, b).unwrap_or(false),
     }
@@ -1528,6 +1552,7 @@ fn show(v: &V) -> String {
         V::S(s) => s.as_str().to_string(),
         V::O(_) => "<object>".into(),
         V::L(_) | V::D(_) | V::Z(_) | V::X(_) | V::T(_) => repr(v),
+        V::Module(m) => format!("<module {}>", m.name()),
         V::N => "None".into(),
     }
 }
@@ -1629,6 +1654,7 @@ fn truthy(v: &V) -> bool {
         V::L(l) => !l.borrow().is_empty(),
         V::D(d) => !d.borrow().is_empty(),
         V::Z(l) => !l.borrow().is_empty(),
+        V::Module(_) => true,
         V::N => false,
     }
 }
@@ -2819,6 +2845,7 @@ fn new_list(v: Vec<V>) -> V {
 fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
     let nomethod = || Er::from(format!("AttributeError: no method '{name}'"));
     match o {
+        V::Module(m) => m.call(name, &a),
         V::L(l) => Ok(match (name, a.as_slice()) {
             ("copy", []) => new_list(l.borrow().clone()),
             ("append", [x]) => {

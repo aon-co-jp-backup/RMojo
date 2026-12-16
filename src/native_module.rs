@@ -1,0 +1,80 @@
+//! Statically linked modules only. No interpreter, dynamic loading or process launch.
+use super::{Er, Stmt, R, V};
+use rfastapi_core as core_api;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeModule {
+    Python,
+    RFastApi,
+}
+
+pub(super) fn bindings(stmt: &Stmt) -> R<Vec<(String, NativeModule)>> {
+    let (aliases, expected, module) = match stmt {
+        Stmt::Import(i) => (&i.names, "rfastapi", NativeModule::RFastApi),
+        Stmt::ImportFrom(i)
+            if i.level.map_or(0, |n| n.to_u32()) == 0
+                && matches!(
+                    i.module.as_ref().map(|s| s.as_str()),
+                    Some("std.python" | "python")
+                ) =>
+        {
+            (&i.names, "Python", NativeModule::Python)
+        }
+        _ => return Err("ImportError: unsupported native import".into()),
+    };
+    aliases
+        .iter()
+        .map(|a| {
+            if a.name.as_str() != expected {
+                return Err(format!("ImportError: unsupported native import '{}'", a.name).into());
+            }
+            Ok((a.asname.as_ref().unwrap_or(&a.name).to_string(), module))
+        })
+        .collect()
+}
+
+impl NativeModule {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Python => "std.python.Python",
+            Self::RFastApi => "rfastapi",
+        }
+    }
+
+    pub(super) fn call(self, method: &str, args: &[V]) -> R<V> {
+        let text = |s: String| V::S(Rc::new(s));
+        let decode = |v: Vec<u8>| text(String::from_utf8_lossy(&v).into_owned());
+        let invalid = || {
+            Er::from(format!(
+                "TypeError: invalid arguments to {}.{method}",
+                self.name()
+            ))
+        };
+        match (self, method, args) {
+            (Self::Python, "import_module", [V::S(name)]) if name.as_str() == "rfastapi" => {
+                Ok(V::Module(Self::RFastApi))
+            }
+            (Self::Python, "import_module", [V::S(name)]) => {
+                Err(format!("ImportError: unsupported native module '{name}'").into())
+            }
+            (Self::Python, "import_module", _) => Err(invalid()),
+            (Self::RFastApi, "backend", []) => Ok(text("rust".into())),
+            (Self::RFastApi, "parse_int", [V::S(s)]) => core_api::parse_int(s.as_bytes())
+                .map(V::I)
+                .map_err(|e| Er::from(format!("ValueError: {e:?}"))),
+            (Self::RFastApi, "query_decode", [V::S(s)]) if s.len() <= core_api::MAX_INPUT => {
+                Ok(decode(core_api::query_decode(s.as_bytes())))
+            }
+            (Self::RFastApi, "query_last", [V::S(q), V::S(k)])
+                if q.len() <= core_api::MAX_INPUT && k.len() <= core_api::MAX_INPUT =>
+            {
+                Ok(core_api::query_last(q.as_bytes(), k.as_bytes()).map_or(V::N, decode))
+            }
+            (Self::RFastApi, "backend" | "parse_int" | "query_decode" | "query_last", _) => {
+                Err(invalid())
+            }
+            _ => Err(format!("AttributeError: {} has no method '{method}'", self.name()).into()),
+        }
+    }
+}
