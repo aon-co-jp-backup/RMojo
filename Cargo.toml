@@ -10,6 +10,7 @@ name = "rmojo"
 path = "src/main.rs"
 
 [dependencies]
+rfarea = { default-features = false, git = "https://github.com/aon-co-jp/RFaRea.git", rev = "970e19e8c78221338bc6c3b9b758b8b12ce4cf0d" }
 rfastapi-core = { git = "https://github.com/aon-co-jp/RFastAPI.git", rev = "6cfc565b7d392ec4430a6514735946dec2850bb5" }
 rustpython-parser = { version = "0.4", default-features = false, features = ["num-bigint"] }
 

@@ -305,6 +305,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rfarea"
+version = "0.1.0"
+source = "git+https://github.com/aon-co-jp/RFaRea.git?rev=970e19e8c78221338bc6c3b9b758b8b12ce4cf0d#970e19e8c78221338bc6c3b9b758b8b12ce4cf0d"
+
+[[package]]
 name = "rfastapi-core"
 version = "0.1.0"
 source = "git+https://github.com/aon-co-jp/RFastAPI.git?rev=6cfc565b7d392ec4430a6514735946dec2850bb5#6cfc565b7d392ec4430a6514735946dec2850bb5"
@@ -314,6 +319,7 @@ name = "rmojo"
 version = "0.4.4"
 dependencies = [
  "open-cpu",
+ "rfarea",
  "rfastapi-core",
  "rustpython-parser",
 ]

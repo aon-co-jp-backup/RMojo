@@ -790,3 +790,13 @@ English: Real FastAPI answers with Python big integers (e.g. twice=9223372036854
 ## 2026-12-16 追記: 2^53 を超える整数の欄(64ビットの範囲内) / Int fields above 2^53 (within 64 bits)
 日本語: fastapi2mojo の int 欄を pydantic の実測に合わせた。(1) 文字列は符号と数字(桁の間の `_` は1つずつ)と `.000…` だけを受け、桁をそのまま使う(`"9007199254740993.0"` は丸めない。`"1e2"`・`"1."`・`".0"`・`"1.0_0"` は `int_parsing`)。(2) JSON の小数は整数値で |f| < 2^63 なら受ける(`1e17` は 200)。2^63 以上は `int_parsing_size`、`NaN`・`Infinity` は `finite_number`。(3) RMojo 本体の `int()` が 9.2e18 以上の小数を拒否していたのを、64ビット整数の全範囲に直した。実測: 見本 `api_jsonerr` を追加し、実 Mojo と RMojo で全41見本が本物の FastAPI と一致、変換器テスト13件と `cargo test -p rmojo` は成功(ワークスペース全体の `cargo test` は兄弟クレート `open-cpu` のリンクエラー 1104 で未確認)。64ビットを超える整数は引き続き未対応。
 English: int fields in fastapi2mojo now follow measured pydantic behavior. (1) Strings accept only a sign, digits (single `_` between digits) and a `.000…` tail, and keep the exact digits (`"9007199254740993.0"` is not rounded; `"1e2"`, `"1."`, `".0"`, `"1.0_0"` give `int_parsing`). (2) JSON floats with an integral value are accepted when |f| < 2^63 (`1e17` is 200); 2^63 and above give `int_parsing_size`, and `NaN`/`Infinity` give `finite_number`. (3) RMojo's `int()` rejected floats of 9.2e18 and above; it now covers the whole 64-bit range. Measured: sample `api_jsonerr` added; all 41 samples match real FastAPI on real Mojo and RMojo; 13 converter tests and `cargo test -p rmojo` pass (a workspace-wide `cargo test` is unverified: link error 1104 in the sibling crate `open-cpu`). Integers beyond 64 bits are still unsupported.
+
+## 2026-12-16 / Compatibility checks / 互換性検証
+
+The native interpreter links RFaRea from a pinned Git commit. Five tests pass on Windows, covering RFastAPI and RFaRea including aliases, text escaping and grid bounds.
+
+ネイティブインタープリターから固定した Git コミットの RFaRea を利用します。Windows で RFastAPI と RFaRea の別名、文字列のエスケープ、グリッドの境界値など5件が合格しました。
+
+~~~sh
+cargo test --locked --test native_module
+~~~

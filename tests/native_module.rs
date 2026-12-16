@@ -54,3 +54,20 @@ fn rejects_unlinked_modules_and_invalid_calls() {
         assert!(call(src).is_err(), "{src}");
     }
 }
+
+#[test]
+fn rfarea_native_render_and_grid() {
+    let src = mojo_syntax::to_python(
+        "import rfarea as ui\ndef check():\n    return ui.render_text('<&>')\n",
+    )
+    .unwrap();
+    assert_eq!(call(&src).unwrap(), Value::Str("&lt;&amp;&gt;".into()));
+    assert_eq!(
+        call("import rfarea\ndef check():\n    return rfarea.grid_cell(6, 30, 7)").unwrap(),
+        Value::Int(36)
+    );
+    assert_eq!(
+        call("import rfarea\ndef check():\n    return rfarea.grid_cell(-1, 0, 7)").unwrap(),
+        Value::Int(-1)
+    );
+}

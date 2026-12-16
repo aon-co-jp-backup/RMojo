@@ -7,11 +7,31 @@ use std::rc::Rc;
 pub(super) enum NativeModule {
     Python,
     RFastApi,
+    RFaRea,
 }
 
 pub(super) fn bindings(stmt: &Stmt) -> R<Vec<(String, NativeModule)>> {
-    let (aliases, expected, module) = match stmt {
-        Stmt::Import(i) => (&i.names, "rfastapi", NativeModule::RFastApi),
+    let aliases = match stmt {
+        Stmt::Import(i) => {
+            return i
+                .names
+                .iter()
+                .map(|a| {
+                    let module = match a.name.as_str() {
+                        "rfastapi" => NativeModule::RFastApi,
+                        "rfarea" => NativeModule::RFaRea,
+                        _ => {
+                            return Err(format!(
+                                "ImportError: unsupported native import '{}'",
+                                a.name
+                            )
+                            .into())
+                        }
+                    };
+                    Ok((a.asname.as_ref().unwrap_or(&a.name).to_string(), module))
+                })
+                .collect()
+        }
         Stmt::ImportFrom(i)
             if i.level.map_or(0, |n| n.to_u32()) == 0
                 && matches!(
@@ -19,17 +39,20 @@ pub(super) fn bindings(stmt: &Stmt) -> R<Vec<(String, NativeModule)>> {
                     Some("std.python" | "python")
                 ) =>
         {
-            (&i.names, "Python", NativeModule::Python)
+            &i.names
         }
         _ => return Err("ImportError: unsupported native import".into()),
     };
     aliases
         .iter()
         .map(|a| {
-            if a.name.as_str() != expected {
+            if a.name.as_str() != "Python" {
                 return Err(format!("ImportError: unsupported native import '{}'", a.name).into());
             }
-            Ok((a.asname.as_ref().unwrap_or(&a.name).to_string(), module))
+            Ok((
+                a.asname.as_ref().unwrap_or(&a.name).to_string(),
+                NativeModule::Python,
+            ))
         })
         .collect()
 }
@@ -39,6 +62,7 @@ impl NativeModule {
         match self {
             Self::Python => "std.python.Python",
             Self::RFastApi => "rfastapi",
+            Self::RFaRea => "rfarea",
         }
     }
 
@@ -52,6 +76,25 @@ impl NativeModule {
             ))
         };
         match (self, method, args) {
+            (Self::Python, "import_module", [V::S(name)]) if name.as_str() == "rfarea" => {
+                Ok(V::Module(Self::RFaRea))
+            }
+            (Self::RFaRea, "render_text", [V::S(s)]) => {
+                use rfarea::Component;
+                if s.len() > 1 << 20 {
+                    return Err("ValueError: input exceeds 1 MiB".into());
+                }
+                Ok(text(rfarea::Text(s).render()))
+            }
+            (Self::RFaRea, "grid_cell", [V::I(a), V::I(b), V::I(c)]) => {
+                let (Ok(offset), Ok(index), Ok(columns)) =
+                    (u32::try_from(*a), u32::try_from(*b), u32::try_from(*c))
+                else {
+                    return Ok(V::I(-1));
+                };
+                Ok(V::I(rfarea::grid_cell(offset, index, columns).into()))
+            }
+            (Self::RFaRea, "render_text" | "grid_cell", _) => Err(invalid()),
             (Self::Python, "import_module", [V::S(name)]) if name.as_str() == "rfastapi" => {
                 Ok(V::Module(Self::RFastApi))
             }

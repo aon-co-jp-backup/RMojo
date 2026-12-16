@@ -303,13 +303,14 @@ fn translate(src: &str, python_host: bool) -> Result<String, String> {
                     "from std.python import Python" | "from python import Python" => {
                         out.push(format!("{ind}import importlib as Python"));
                     }
-                    "import rfastapi" => out.push(format!("{ind}{import}")),
+                    "import rfastapi" | "import rfarea" => out.push(format!("{ind}{import}")),
                     _ => return unsupported(import),
                 }
                 continue;
             }
             let import = t.split('#').next().unwrap().trim();
             if matches!(import, "from std.python import Python" | "from python import Python")
+                || import == "import rfarea" || import.starts_with("import rfarea as ")
                 || import == "import rfastapi" || import.starts_with("import rfastapi as ")
             {
                 out.push(format!("{ind}{import}"));
