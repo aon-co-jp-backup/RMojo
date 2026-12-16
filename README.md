@@ -834,3 +834,9 @@ The native interpreter links RFaRea from a pinned Git commit. Five tests pass on
 ~~~sh
 cargo test --locked --test native_module
 ~~~
+
+## 2026-12-16 / Work paused / 作業停止時点の記録
+
+At `e7a52fb`, all five native module tests passed with the Git dependency on RFaRea `970e19e`, including RFastAPI calls, escaped text and invalid grid coordinates.
+
+`e7a52fb` で RFaRea `970e19e` を Git から参照し、RFastAPI 呼び出し、文字列のエスケープ、グリッドの範囲外入力を含むネイティブモジュールのテスト5件が合格しました。

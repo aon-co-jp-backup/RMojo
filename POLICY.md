@@ -577,3 +577,9 @@ Only explicitly linked native modules are available. Do not interpret arbitrary 
 ~~~sh
 cargo test --locked --test native_module
 ~~~
+
+## 2026-12-16 / Work paused / 作業停止時点の記録
+
+Keep RFaRea pinned to a tested revision and avoid machine-specific absolute paths.
+
+RFaRea は検証したコミットに固定し、端末固有の絶対パスを避けます。
