@@ -824,3 +824,13 @@ Keep the relative path to open-cpu when moving the checkout.
 ~~~sh
 cargo test --locked --test native_module
 ~~~
+
+## 2026-12-17 / Android device check
+
+The Android ARM64 interpreter was built with the NDK and launched on Android 15 (API 35). The device printed RMojo 0.4.4.
+
+NDK で Android ARM64 インタープリターをビルドし、Android 15（API 35）実機で起動しました。端末上で RMojo 0.4.4 のバージョン表示を確認しました。
+
+~~~sh
+cargo build --locked --target aarch64-linux-android
+~~~

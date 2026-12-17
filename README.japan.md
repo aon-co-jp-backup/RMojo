@@ -844,3 +844,7 @@ At `e7a52fb`, all five native module tests passed with the Git dependency on RFa
 All five native module tests passed on F with the locked dependencies, including the sibling open-cpu checkout.
 
 F ドライブで隣接する open-cpu と固定済み依存を使い、ネイティブモジュールのテスト5件が合格しました。
+
+## 2026-12-17 / Android device check
+
+NDK で Android ARM64 インタープリターをビルドし、Android 15（API 35）実機で起動しました。端末上で RMojo 0.4.4 のバージョン表示を確認しました。

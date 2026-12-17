@@ -589,3 +589,9 @@ RFaRea は検証したコミットに固定し、端末固有の絶対パスを�
 Check aliases and invalid inputs when changing the pinned RFaRea revision.
 
 RFaRea の参照コミットを変更する際は別名と不正入力も検証します。
+
+## 2026-12-17 / Android device check
+
+The device check covered startup and version output only. Running a Mojo program and importing RFaRea on Android remain to be tested.
+
+実機では起動とバージョン表示を確認しました。Mojo プログラムの実行と Android 上での RFaRea インポートは未検証です。
