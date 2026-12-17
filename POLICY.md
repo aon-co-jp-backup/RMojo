@@ -601,3 +601,17 @@ The device check covered startup and version output only. Running a Mojo program
 Record the ABI, API level and output. A version check covers startup only.
 
 ABI、API レベル、出力を記録します。バージョン表示で確認できるのは起動までです。
+
+## RMojo — design review / 設計審査
+
+Record the Windows ABI and compare byte lengths, error codes and ownership on both sides.
+
+Windows の ABI を記録し、双方のバイト長、エラーコード、所有権を照合します。
+
+Use one versionless Cosmo graph with trusted operations or generated ConnectRPC. No REST. Before subgraph or Protobuf deployment, run `wgc subgraph check` in CI. Deprecate fields and verify zero usage before removal.
+
+通信には Cosmo の単一グラフと許可済み操作または生成した ConnectRPC を使い、REST と版別経路は設けません。サブグラフや Protobuf の配備前に CI で `wgc subgraph check` を実行します。項目は非推奨化し、利用ゼロを確認してから削除します。
+
+Prefer safe slices. Document allocation bounds, alignment, initialized length, overlap and ownership before any unsafe access.
+
+安全なスライスを優先し、unsafe 操作の前に確保範囲、整列、初期化済みの長さ、領域の重複、所有権を明記します。

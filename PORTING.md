@@ -842,3 +842,15 @@ Android 15 on ARM64 displayed RMojo 0.4.4. Run a small program on the device bef
 Android 15 の ARM64 実機で RMojo 0.4.4 の表示を確認済みです。処理系の動作確認には実機で短いプログラムも実行します。
 
 Record the revision, environment, expected and actual results. / 対象コミット、環境、期待値、実測値を記録します。
+
+## RMojo — proposed migration trial / 移行試験案
+
+Compare a Python-style RMojo caller with a Mojo caller using the same typed request fixture. Keep browser rendering outside the native binding.
+
+Record the Windows ABI and compare byte lengths, error codes and ownership on both sides.
+
+Python 風の RMojo と Mojo から同じ型付きリクエスト例を渡して比較します。ブラウザー描画はネイティブ連携から分離します。
+
+Windows の ABI を記録し、双方のバイト長、エラーコード、所有権を照合します。
+
+[Reaxt](https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md) · [Rnpm](https://github.com/aon-co-jp/Rnpm) · [RStd](https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md)

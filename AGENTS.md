@@ -13,3 +13,13 @@ Android 15 の ARM64 実機で RMojo 0.4.4 の表示を確認済みです。処�
 ABI、API レベル、出力を記録します。バージョン表示で確認できるのは起動までです。
 
 Keep API changes backward compatible and versionless. Do not introduce REST. Report checks run and checks skipped. Update README.md and README.japan.md together with identical commands and paths.
+
+## RMojo — proposal review / 設計案の確認
+
+Record the Windows ABI and compare byte lengths, error codes and ownership on both sides.
+
+Windows の ABI を記録し、双方のバイト長、エラーコード、所有権を照合します。
+
+Check [PORTING.md](PORTING.md) and [POLICY.md](POLICY.md). Keep proposals separate from measured results. / 設計案と実測結果を区別します。 Maintain existing README translations together. / 既存の各言語版 README を同期します。
+
+[Reaxt](https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md) · [Rnpm](https://github.com/aon-co-jp/Rnpm) · [RStd](https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md)

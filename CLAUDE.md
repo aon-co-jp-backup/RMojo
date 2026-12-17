@@ -718,3 +718,11 @@ Record the ABI, API level and output. A version check covers startup only.
 ABI、API レベル、出力を記録します。バージョン表示で確認できるのは起動までです。
 
 Use the checks in [AGENTS.md](AGENTS.md) for Claude, ChatGPT and Codex. / Claude、ChatGPT、Codex で同じ確認手順を使います。
+
+## RMojo — proposal review / 設計案の確認
+
+Record the Windows ABI and compare byte lengths, error codes and ownership on both sides.
+
+Windows の ABI を記録し、双方のバイト長、エラーコード、所有権を照合します。
+
+Check [PORTING.md](PORTING.md) and [POLICY.md](POLICY.md). Keep proposals separate from measured results. / 設計案と実測結果を区別します。 [AGENTS.md](AGENTS.md)
