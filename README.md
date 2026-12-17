@@ -866,3 +866,9 @@ Compare a Python-style RMojo caller with a Mojo caller using the same typed requ
 An interpreter can shorten edit cycles but diverge from native behavior. Native rebuilds give target fidelity at a time cost.
 
 **Trial proposal** — Trial interpreted previews only when outputs match native fixtures. Measure save-to-preview time and repeat release checks natively.
+
+## VPS · aruaru-db
+
+VPS の通常運用では aruaru-db だけを使います。MongoDB は接続確認用に設定済みで、通常は停止しています。二重書き込みは無効です。
+
+The VPS uses aruaru-db alone. MongoDB is configured for connection tests and stays stopped during normal operation. Dual writes are disabled.
