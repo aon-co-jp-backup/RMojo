@@ -615,3 +615,11 @@ Use one versionless Cosmo graph with trusted operations or generated ConnectRPC.
 Prefer safe slices. Document allocation bounds, alignment, initialized length, overlap and ownership before any unsafe access.
 
 安全なスライスを優先し、unsafe 操作の前に確保範囲、整列、初期化済みの長さ、領域の重複、所有権を明記します。
+
+## Open choice / 未決の選択肢
+
+An interpreter can shorten edit cycles but diverge from native behavior. Native rebuilds give target fidelity at a time cost.
+
+インタープリターは編集サイクルを短縮できる一方、ネイティブ版と挙動がずれる可能性があります。再ビルドは実機に近い分、時間がかかります。
+
+Keep the current default until the trial in PORTING.md records benefits, costs and a rollback path. / PORTING.md の試行で利点、費用、戻し方を記録するまでは現行の既定値を維持します。

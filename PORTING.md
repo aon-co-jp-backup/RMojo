@@ -854,3 +854,17 @@ Python 風の RMojo と Mojo から同じ型付きリクエスト例を渡して
 Windows の ABI を記録し、双方のバイト長、エラーコード、所有権を照合します。
 
 [Reaxt](https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md) · [Rnpm](https://github.com/aon-co-jp/Rnpm) · [RStd](https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md)
+
+## Open choice / 未決の選択肢
+
+An interpreter can shorten edit cycles but diverge from native behavior. Native rebuilds give target fidelity at a time cost.
+
+インタープリターは編集サイクルを短縮できる一方、ネイティブ版と挙動がずれる可能性があります。再ビルドは実機に近い分、時間がかかります。
+
+**Trial proposal / 試行案**
+
+Trial interpreted previews only when outputs match native fixtures. Measure save-to-preview time and repeat release checks natively.
+
+ネイティブ版と出力が一致する場合だけ解釈実行のプレビューを試します。保存から表示までを測り、配布前はネイティブ版で再検証します。
+
+Record the baseline, identical input, observed difference and reversal condition. / 基準構成、共通入力、実測差、元に戻す条件を記録します。

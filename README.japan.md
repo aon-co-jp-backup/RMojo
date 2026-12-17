@@ -860,3 +860,9 @@ Android 15 の ARM64 実機で RMojo 0.4.4 の表示を確認済みです。処�
 Python 風の RMojo と Mojo から同じ型付きリクエスト例を渡して比較します。ブラウザー描画はネイティブ連携から分離します。
 
 [Reaxt](https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md) · [Rnpm](https://github.com/aon-co-jp/Rnpm) · [RStd](https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md)
+
+## 未決の選択肢
+
+インタープリターは編集サイクルを短縮できる一方、ネイティブ版と挙動がずれる可能性があります。再ビルドは実機に近い分、時間がかかります。
+
+**試行案** — ネイティブ版と出力が一致する場合だけ解釈実行のプレビューを試します。保存から表示までを測り、配布前はネイティブ版で再検証します。
