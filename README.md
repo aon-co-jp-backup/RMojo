@@ -862,3 +862,9 @@ Android 15 on ARM64 displayed RMojo 0.4.4. Run a small program on the device bef
 Compare a Python-style RMojo caller with a Mojo caller using the same typed request fixture. Keep browser rendering outside the native binding.
 
 [Reaxt](https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md) · [Rnpm](https://github.com/aon-co-jp/Rnpm) · [RStd](https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md)
+
+## Open choice
+
+An interpreter can shorten edit cycles but diverge from native behavior. Native rebuilds give target fidelity at a time cost.
+
+**Trial proposal** — Trial interpreted previews only when outputs match native fixtures. Measure save-to-preview time and repeat release checks natively.
