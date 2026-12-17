@@ -854,3 +854,9 @@ NDK で Android ARM64 インタープリターをビルドし、Android 15（API
 Android 15 の ARM64 実機で RMojo 0.4.4 の表示を確認済みです。処理系の動作確認には実機で短いプログラムも実行します。
 
 [PORTING.md](PORTING.md) · [POLICY.md](POLICY.md) · [AGENTS.md](AGENTS.md)
+
+## 設計案
+
+Python 風の RMojo と Mojo から同じ型付きリクエスト例を渡して比較します。ブラウザー描画はネイティブ連携から分離します。
+
+[Reaxt](https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md) · [Rnpm](https://github.com/aon-co-jp/Rnpm) · [RStd](https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md)

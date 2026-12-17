@@ -854,3 +854,9 @@ The Android ARM64 interpreter was built with the NDK and launched on Android 15 
 Android 15 on ARM64 displayed RMojo 0.4.4. Run a small program on the device before relying on interpreter behavior.
 
 [PORTING.md](PORTING.md) · [POLICY.md](POLICY.md) · [AGENTS.md](AGENTS.md)
+
+## Design proposal
+
+Compare a Python-style RMojo caller with a Mojo caller using the same typed request fixture. Keep browser rendering outside the native binding.
+
+[Reaxt](https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md) · [Rnpm](https://github.com/aon-co-jp/Rnpm) · [RStd](https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md)
