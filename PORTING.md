@@ -834,3 +834,11 @@ NDK で Android ARM64 インタープリターをビルドし、Android 15（API
 ~~~sh
 cargo build --locked --target aarch64-linux-android
 ~~~
+
+## RMojo — migration checklist / 移行時の確認
+
+Android 15 on ARM64 displayed RMojo 0.4.4. Run a small program on the device before relying on interpreter behavior.
+
+Android 15 の ARM64 実機で RMojo 0.4.4 の表示を確認済みです。処理系の動作確認には実機で短いプログラムも実行します。
+
+Record the revision, environment, expected and actual results. / 対象コミット、環境、期待値、実測値を記録します。

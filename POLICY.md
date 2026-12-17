@@ -595,3 +595,9 @@ RFaRea の参照コミットを変更する際は別名と不正入力も検証�
 The device check covered startup and version output only. Running a Mojo program and importing RFaRea on Android remain to be tested.
 
 実機では起動とバージョン表示を確認しました。Mojo プログラムの実行と Android 上での RFaRea インポートは未検証です。
+
+## RMojo — acceptance criteria / 判定基準
+
+Record the ABI, API level and output. A version check covers startup only.
+
+ABI、API レベル、出力を記録します。バージョン表示で確認できるのは起動までです。
