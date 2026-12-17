@@ -848,3 +848,9 @@ F ドライブで隣接する open-cpu と固定済み依存を使い、ネイ�
 ## 2026-12-17 / Android device check
 
 The Android ARM64 interpreter was built with the NDK and launched on Android 15 (API 35). The device printed RMojo 0.4.4.
+
+## Compatibility check
+
+Android 15 on ARM64 displayed RMojo 0.4.4. Run a small program on the device before relying on interpreter behavior.
+
+[PORTING.md](PORTING.md) · [POLICY.md](POLICY.md) · [AGENTS.md](AGENTS.md)

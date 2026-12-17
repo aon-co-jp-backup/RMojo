@@ -848,3 +848,9 @@ F ドライブで隣接する open-cpu と固定済み依存を使い、ネイ�
 ## 2026-12-17 / Android device check
 
 NDK で Android ARM64 インタープリターをビルドし、Android 15（API 35）実機で起動しました。端末上で RMojo 0.4.4 のバージョン表示を確認しました。
+
+## 互換性の確認
+
+Android 15 の ARM64 実機で RMojo 0.4.4 の表示を確認済みです。処理系の動作確認には実機で短いプログラムも実行します。
+
+[PORTING.md](PORTING.md) · [POLICY.md](POLICY.md) · [AGENTS.md](AGENTS.md)
