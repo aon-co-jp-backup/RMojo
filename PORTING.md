@@ -868,3 +868,17 @@ Trial interpreted previews only when outputs match native fixtures. Measure save
 ネイティブ版と出力が一致する場合だけ解釈実行のプレビューを試します。保存から表示までを測り、配布前はネイティブ版で再検証します。
 
 Record the baseline, identical input, observed difference and reversal condition. / 基準構成、共通入力、実測差、元に戻す条件を記録します。
+
+## VersionLessAPI migration / 移行手順
+
+### 日本語
+1. 変更対象と現行利用者を調査し、追加項目の互換性を検査します。
+2. 任意フィールド・別名・新しい操作を先に追加し、既存の呼び出しを保ちます。
+3. テストとスキーマ互換性検査を実施し、非推奨項目の利用状況を計測します。
+4. 利用ゼロと移行手順を確認した後に限り、削除を別変更として提案します。
+
+### English
+1. Identify affected contracts and consumers, then check compatibility for proposed additions.
+2. Add optional fields, aliases or operations first while preserving existing callers.
+3. Run tests and schema compatibility checks, and measure use of deprecated contracts.
+4. Propose removal separately, only after confirming zero usage and a documented migration path.
