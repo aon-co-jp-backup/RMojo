@@ -71,3 +71,10 @@ fn rfarea_native_render_and_grid() {
         Value::Int(-1)
     );
 }
+
+#[test]
+fn native_page_escapes_metadata_and_text() {
+    let src = "import rfarea\ndef check():\n    return rfarea.render_page('<title>', '<b>Hello</b>')";
+    let Value::Str(html) = call(src).unwrap() else { panic!("expected HTML") };
+    assert!(html.contains("&lt;title&gt;") && html.contains("&lt;b&gt;Hello&lt;/b&gt;"));
+}

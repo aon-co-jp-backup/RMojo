@@ -316,7 +316,7 @@ source = "git+https://github.com/aon-co-jp/RFastAPI.git?rev=6cfc565b7d392ec4430a
 
 [[package]]
 name = "rmojo"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "open-cpu",
  "rfarea",

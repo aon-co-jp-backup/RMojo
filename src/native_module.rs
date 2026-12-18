@@ -79,6 +79,17 @@ impl NativeModule {
             (Self::Python, "import_module", [V::S(name)]) if name.as_str() == "rfarea" => {
                 Ok(V::Module(Self::RFaRea))
             }
+            (Self::RFaRea, "render_page", [V::S(title), V::S(body)]) => {
+                use rfarea::Component;
+                if title.len() + body.len() > 1 << 20 {
+                    return Err("ValueError: input exceeds 1 MiB".into());
+                }
+                let safe_title = rfarea::Text(title).render();
+                let safe_body = rfarea::Text(body).render();
+                Ok(text(format!(
+                    "<!doctype html><html><head><title>{safe_title}</title></head><body>{safe_body}</body></html>"
+                )))
+            }
             (Self::RFaRea, "render_text", [V::S(s)]) => {
                 use rfarea::Component;
                 if s.len() > 1 << 20 {
@@ -94,7 +105,7 @@ impl NativeModule {
                 };
                 Ok(V::I(rfarea::grid_cell(offset, index, columns).into()))
             }
-            (Self::RFaRea, "render_text" | "grid_cell", _) => Err(invalid()),
+            (Self::RFaRea, "render_page" | "render_text" | "grid_cell", _) => Err(invalid()),
             (Self::Python, "import_module", [V::S(name)]) if name.as_str() == "rfastapi" => {
                 Ok(V::Module(Self::RFastApi))
             }
