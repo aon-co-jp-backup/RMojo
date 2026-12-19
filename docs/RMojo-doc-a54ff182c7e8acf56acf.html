@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RMojo · AGENTS.md</title><style>
+:root{color-scheme:light dark;--ink:#172d43;--muted:#4b6176;--bg:#f6f9fc;--paper:#fff;--line:#d5e1eb;--link:#095ba7}
+@media(prefers-color-scheme:dark){:root{--ink:#eef5fc;--muted:#b4c7d8;--bg:#101822;--paper:#182535;--line:#344a61;--link:#8acaff}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:900px;padding:24px 16px 64px;color:var(--ink);background:var(--bg);font:17px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}
+header,nav,.langs,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+a{color:var(--link);text-underline-offset:3px}
+summary{cursor:pointer;color:var(--link);font-weight:600}
+details{padding:10px 0}
+nav a,.langs a{padding:6px 12px;border:1px solid var(--line);border-radius:7px;background:var(--paper);text-decoration:none}
+nav a:hover,.langs a:hover{border-color:var(--link)}
+a[aria-current]{background:#125ca3;color:white}
+h1{font-size:clamp(1.5rem,4vw,2.1rem);line-height:1.35;margin:24px 0}
+section{margin-top:2rem;border-top:2px solid var(--link);padding-top:1rem}h2{font-size:1.4rem;margin:0 0 12px}article h3{margin:0}
+article{scroll-margin-top:12px;background:var(--paper);border:1px solid var(--line);border-radius:12px;margin:18px 0;padding:clamp(14px,3vw,28px)}
+article:target{border-color:var(--link)}
+pre{direction:ltr;overflow:auto;padding:16px;border-radius:8px;background:#102339;color:#e6f4ff;font:14px/1.6 monospace;text-align:left}
+footer,.label{font-size:.9rem;color:var(--muted)}
+table{display:block;overflow:auto}td,th{padding:.4rem;border:1px solid var(--line)}body{overflow-wrap:anywhere}</style><body><nav><a href="RMojo-catalog.html#development">開発編 / Development</a><a href="https://github.com/aon-co-jp/RMojo/blob/main/AGENTS.md">GitHub</a></nav><main dir="auto"><h1>RMojo — Codex / ChatGPT</h1>
+<h2>Working in RMojo</h2>
+<p>Read <a href="RMojo-doc-7bccec245164b8770638.html">POLICY.md</a> and the relevant section of <a href="RMojo-doc-29ee6724c19056a786a7.html">PORTING.md</a>. Treat historical handoff messages as context.</p>
+<p>Android 15 on ARM64 displayed RMojo 0.4.4. Run a small program on the device before relying on interpreter behavior.</p>
+<p>Record the ABI, API level and output. A version check covers startup only.</p>
+<p>Android 15 の ARM64 実機で RMojo 0.4.4 の表示を確認済みです。処理系の動作確認には実機で短いプログラムも実行します。</p>
+<p>ABI、API レベル、出力を記録します。バージョン表示で確認できるのは起動までです。</p>
+<p>Keep API changes backward compatible and versionless. Do not introduce REST. Report checks run and checks skipped. Update README.md and README.japan.md together with identical commands and paths.</p>
+<h2>RMojo — proposal review / 設計案の確認</h2>
+<p>Record the Windows ABI and compare byte lengths, error codes and ownership on both sides.</p>
+<p>Windows の ABI を記録し、双方のバイト長、エラーコード、所有権を照合します。</p>
+<p>Check <a href="RMojo-doc-29ee6724c19056a786a7.html">PORTING.md</a> and <a href="RMojo-doc-7bccec245164b8770638.html">POLICY.md</a>. Keep proposals separate from measured results. / 設計案と実測結果を区別します。 Maintain existing README translations together. / 既存の各言語版 README を同期します。</p>
+<p><a href="https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md">Reaxt</a> · <a href="https://github.com/aon-co-jp/Rnpm">Rnpm</a> · <a href="https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md">RStd</a></p>
+<h2>Open choice / 未決の選択肢</h2>
+<p>Compare a single approach with a hybrid and selective reuse. Explain the added maintenance cost for solo and team projects. Keep the following trial provisional. / 単独採用、併用、長所だけを取り入れる案を比較し、個人・チーム別に保守負担を示します。以下は未決の試行案です。</p>
+<p>Trial interpreted previews only when outputs match native fixtures. Measure save-to-preview time and repeat release checks natively.</p>
+<p>ネイティブ版と出力が一致する場合だけ解釈実行のプレビューを試します。保存から表示までを測り、配布前はネイティブ版で再検証します。</p>
+<h2>VersionLessAPI / 互換性</h2>
+<p>Before changing public types, schemas, routes or RPC methods, check POLICY.md and PORTING.md. Add optional contracts first, keep existing clients working, and record deprecation and usage checks. Do not add REST or a versioned URL. Existing versioned names remain compatibility surface until a safe, measured migration is complete.</p>
+<p>公開型、スキーマ、経路、RPC メソッドを変更する前に POLICY.md と PORTING.md を確認します。先に任意の契約を追加し、既存クライアントを維持し、非推奨化と利用状況の確認を記録します。REST と版付き URL は追加しません。既存の版付き名称は安全性と利用状況を確認した段階移行が完了するまで互換面として保ちます。</p>
+</main></body></html>

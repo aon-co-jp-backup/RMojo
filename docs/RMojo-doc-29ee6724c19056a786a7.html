@@ -1,0 +1,1007 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RMojo · PORTING.md</title><style>
+:root{color-scheme:light dark;--ink:#172d43;--muted:#4b6176;--bg:#f6f9fc;--paper:#fff;--line:#d5e1eb;--link:#095ba7}
+@media(prefers-color-scheme:dark){:root{--ink:#eef5fc;--muted:#b4c7d8;--bg:#101822;--paper:#182535;--line:#344a61;--link:#8acaff}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:900px;padding:24px 16px 64px;color:var(--ink);background:var(--bg);font:17px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}
+header,nav,.langs,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+a{color:var(--link);text-underline-offset:3px}
+summary{cursor:pointer;color:var(--link);font-weight:600}
+details{padding:10px 0}
+nav a,.langs a{padding:6px 12px;border:1px solid var(--line);border-radius:7px;background:var(--paper);text-decoration:none}
+nav a:hover,.langs a:hover{border-color:var(--link)}
+a[aria-current]{background:#125ca3;color:white}
+h1{font-size:clamp(1.5rem,4vw,2.1rem);line-height:1.35;margin:24px 0}
+section{margin-top:2rem;border-top:2px solid var(--link);padding-top:1rem}h2{font-size:1.4rem;margin:0 0 12px}article h3{margin:0}
+article{scroll-margin-top:12px;background:var(--paper);border:1px solid var(--line);border-radius:12px;margin:18px 0;padding:clamp(14px,3vw,28px)}
+article:target{border-color:var(--link)}
+pre{direction:ltr;overflow:auto;padding:16px;border-radius:8px;background:#102339;color:#e6f4ff;font:14px/1.6 monospace;text-align:left}
+footer,.label{font-size:.9rem;color:var(--muted)}
+table{display:block;overflow:auto}td,th{padding:.4rem;border:1px solid var(--line)}body{overflow-wrap:anywhere}</style><body><nav><a href="RMojo-catalog.html#porting">移植・変換 / Porting</a><a href="https://github.com/aon-co-jp/RMojo/blob/main/PORTING.md">GitHub</a></nav><main dir="auto"><h1>RMojo PORTING / 再開メモ</h1>
+<h2>日本語</h2>
+<p><strong>状態</strong>: v0.3.0。Windows x64インストーラー・Android実機(Android 14)・Android TVエミュレーター(i686)で確認済み。Windows ARM64(Snapdragon)ネイティブビルドとRMojo-Setup-arm64.exeをCIに追加(CI成功、実機未確認)。
+<strong>未了</strong>: Snapdragon実機、BSD実機、iOS実行パッケージ、リスト多用時の速度(CPythonの約3.5倍遅い)、set内包・ネストしたf-string書式・WSLでのAndroidビルド(Linux版NDKが必要。Windows側cargoでは scripts/android-i686-wsl.sh の代わりに cargo ndk -t x86)。
+<strong>再開用メッセージ</strong>: 「<code>F:\runo\PORTING.md</code> 末尾の「2026-11-15 別アカウントでの再開用メモ」と、<code>F:$1\PORTING.md</code> を読んで、未了の続きを確認なしで開発・TEST・DEBUG・commit・pushして。チャットは日本語のみ。」
+<strong>テスト</strong>: python tests/run.py target/release/rmojo (CPythonとの差分 / differential vs CPython)</p>
+<h2>English</h2>
+<p><strong>Status</strong>: v0.3.0. Verified on the Windows x64 installer, a real Android 14 phone and the Android TV emulator (i686). Native Windows ARM64 (Snapdragon) build and RMojo-Setup-arm64.exe added in CI (CI green, no real device).
+<strong>Open</strong>: Snapdragon hardware, BSD hardware, iOS runnable package, list-heavy speed (~3.5x slower than CPython), set comprehensions / nested f-string specs / Android build in WSL (needs a Linux NDK; with Windows cargo use cargo ndk -t x86).
+<strong>Resume message</strong>: &quot;Read the 2026-11-15 section at the end of <code>F:\runo\PORTING.md</code> and <code>F:$1\PORTING.md</code>, then continue the open items without asking (develop, test, debug, commit, push). Chat in Japanese only.&quot;
+<strong>Tests</strong>: python tests/run.py target/release/rmojo (CPythonとの差分 / differential vs CPython)</p>
+<h2>API 方針: REST 全廃・gRPC / Connect へ (2026-11-04)</h2>
+<h3>日本語</h3>
+<ul>
+<li><strong>REST は全廃する。新しい API は REST で作らない。</strong> ブラウザや <code>curl</code> から呼ぶ API は <strong>Connect の単純呼び出し</strong>(<code>POST /&lt;パッケージ&gt;.&lt;Service&gt;/&lt;Method&gt;</code>、<code>content-type: application/json</code>、本文は JSON)、サービス間は <strong>gRPC / gRPC-web</strong>(RPoem の管理API <code>open_runo.admin.v1.Admin</code> と同じ流儀)。ストリーミングは、必要になってから。</li>
+<li><strong>既存の REST は、触るときに順に移す。</strong> 移したら旧 REST の経路は消す。移行が終わるまで残るが、<strong>新規には追加しない</strong>。</li>
+<li><strong>JSON は RJSON に統一</strong>する(読み込みは <code>from_str_secure</code> / <code>parse_secure</code> でサイズ・深さ・重複キーの上限つき、書き出しは <code>rjson::fast</code>)。ブラウザの WASM に <code>prost</code> は入れない(サイズが増えるため)。</li>
+<li><strong>例外(自分たちの API ではなく、相手の規格が決めているもの)</strong>: ACME、OAuth/OIDC のコールバック、第三者(GitHub など)からの Webhook、ヘルスチェック、静的ファイル配信、OTLP など。これらは規格どおりの HTTP を受ける。</li>
+<li>参考実装: <code>RPoem</code>(<code>open_runo.admin.v1.Admin</code>)、<code>open-easy-web</code>(<code>server/src/connect.rs</code>、<code>proto/open_easy_web/admin/v1/admin.proto</code>)。</li>
+<li>※ このリポジトリのコードが既に方針どおりかどうかは、各リポジトリの現状による。この節は方針の記録であり、コードの変更を意味しない。</li>
+</ul>
+<h3>English</h3>
+<ul>
+<li><strong>REST is being abolished. New APIs are not built as REST.</strong> APIs called from browsers or <code>curl</code> use <strong>Connect unary calls</strong> (<code>POST /&lt;package&gt;.&lt;Service&gt;/&lt;Method&gt;</code>, <code>content-type: application/json</code>, JSON body); service-to-service calls use <strong>gRPC / gRPC-web</strong> (the same style as RPoem's admin API <code>open_runo.admin.v1.Admin</code>). Streaming only when it is actually needed.</li>
+<li><strong>Existing REST endpoints are migrated one by one, when they are touched.</strong> The old REST route is removed once migrated. Until migration is finished they remain, but <strong>no new ones are added</strong>.</li>
+<li><strong>JSON is unified on RJSON</strong>: reading with <code>from_str_secure</code> / <code>parse_secure</code> (size, depth and duplicate-key limits), writing with <code>rjson::fast</code>. <code>prost</code> is not put into browser WASM (it would grow the binary).</li>
+<li><strong>Exceptions (shapes dictated by someone else's standard, not our own API)</strong>: ACME, OAuth/OIDC callbacks, webhooks from third parties (e.g. GitHub), health checks, static file serving, OTLP, and so on. These accept plain HTTP as the standard requires.</li>
+<li>Reference implementations: <code>RPoem</code> (<code>open_runo.admin.v1.Admin</code>) and <code>open-easy-web</code> (<code>server/src/connect.rs</code>, <code>proto/open_easy_web/admin/v1/admin.proto</code>).</li>
+<li>Note: whether the code in a given repository already follows this policy depends on that repository. This section records the policy; it does not mean the code has been changed.</li>
+</ul>
+<h3>Deutsch (KI-Übersetzung, redaktionell überarbeitet; noch nicht von Muttersprachlern geprüft)</h3>
+<ul>
+<li><strong>REST wird vollständig abgeschafft; neue APIs entstehen nicht mehr als REST.</strong> APIs, die aus dem Browser oder per <code>curl</code> aufgerufen werden, verwenden <strong>unäre Connect-Aufrufe</strong> (<code>POST /&lt;Paket&gt;.&lt;Service&gt;/&lt;Methode&gt;</code>, <code>content-type: application/json</code>, JSON-Body). Zwischen Diensten kommen <strong>gRPC bzw. gRPC-web</strong> zum Einsatz, im selben Stil wie die Admin-API von RPoem (<code>open_runo.admin.v1.Admin</code>). Streaming wird erst ergänzt, wenn es tatsächlich gebraucht wird.</li>
+<li><strong>Bestehende REST-Endpunkte werden schrittweise umgestellt, und zwar immer dann, wenn man ohnehin an ihnen arbeitet.</strong> Sobald ein Endpunkt umgestellt ist, wird die alte REST-Route entfernt. Bis zum Abschluss der Migration bleiben die übrigen bestehen, es werden aber <strong>keine neuen mehr hinzugefügt</strong>.</li>
+<li><strong>JSON wird einheitlich über RJSON verarbeitet</strong>: Gelesen wird mit <code>from_str_secure</code> bzw. <code>parse_secure</code> (mit Obergrenzen für Größe, Verschachtelungstiefe und doppelte Schlüssel), geschrieben mit <code>rjson::fast</code>. <code>prost</code> wird nicht in das Browser-WASM aufgenommen, da es die Datei vergrößern würde.</li>
+<li><strong>Ausnahmen (Schnittstellen, deren Form ein fremder Standard vorgibt und die nicht zu unserer eigenen API gehören)</strong>: ACME, OAuth/OIDC-Callbacks, Webhooks von Drittanbietern (z. B. GitHub), Health-Checks, die Auslieferung statischer Dateien, OTLP und Ähnliches. Diese nehmen, wie vom jeweiligen Standard verlangt, gewöhnliches HTTP entgegen.</li>
+<li>Referenzimplementierungen: <code>RPoem</code> (<code>open_runo.admin.v1.Admin</code>) und <code>open-easy-web</code> (<code>server/src/connect.rs</code>, <code>proto/open_easy_web/admin/v1/admin.proto</code>).</li>
+<li>Hinweis: Ob der Code eines einzelnen Repositorys diese Richtlinie bereits erfüllt, hängt vom jeweiligen Repository ab. Dieser Abschnitt dokumentiert lediglich die Richtlinie; er besagt nicht, dass der Code schon angepasst wurde.</li>
+</ul>
+<h3>Русский (перевод выполнен с помощью ИИ и отредактирован; носителями языка пока не проверен)</h3>
+<ul>
+<li><strong>От REST мы полностью отказываемся; новые API больше не создаются в стиле REST.</strong> API, к которым обращаются из браузера или через <code>curl</code>, используют <strong>унарные вызовы Connect</strong> (<code>POST /&lt;пакет&gt;.&lt;Service&gt;/&lt;Method&gt;</code>, <code>content-type: application/json</code>, тело запроса — JSON). Для взаимодействия между сервисами применяются <strong>gRPC и gRPC-web</strong> — в том же стиле, что и административный API RPoem (<code>open_runo.admin.v1.Admin</code>). Потоковая передача данных добавляется лишь тогда, когда в ней действительно возникает необходимость.</li>
+<li><strong>Существующие REST-эндпоинты переводятся поэтапно — по мере того, как с ними приходится работать.</strong> После перевода старый REST-маршрут удаляется. Пока миграция не завершена, оставшиеся эндпоинты сохраняются, но <strong>новые не добавляются</strong>.</li>
+<li><strong>Работа с JSON унифицирована на основе RJSON</strong>: чтение — через <code>from_str_secure</code> или <code>parse_secure</code> (с ограничениями на размер, глубину вложенности и повторяющиеся ключи), запись — через <code>rjson::fast</code>. <code>prost</code> в браузерный WASM не включается, поскольку это увеличило бы размер файла.</li>
+<li><strong>Исключения (интерфейсы, форму которых определяет чужой стандарт, а не наш собственный API)</strong>: ACME, обратные вызовы OAuth/OIDC, вебхуки сторонних сервисов (например, GitHub), проверки работоспособности, раздача статических файлов, OTLP и тому подобное. Такие интерфейсы принимают обычный HTTP, как того требует соответствующий стандарт.</li>
+<li>Эталонные реализации: <code>RPoem</code> (<code>open_runo.admin.v1.Admin</code>) и <code>open-easy-web</code> (<code>server/src/connect.rs</code>, <code>proto/open_easy_web/admin/v1/admin.proto</code>).</li>
+<li>Примечание: соответствует ли код конкретного репозитория этой политике, зависит от самого репозитория. Данный раздел лишь фиксирует политику и не означает, что код уже изменён.</li>
+</ul>
+<h2>API 方針の補足: 用語の整理と使い分け (2026-11-04)</h2>
+<h3>日本語</h3>
+<p><strong>1つに統一するものではなく、別の層の話です。</strong> 「REST の代わり」になるのは Connect・gRPC・GraphQL だけで、WASM は画面を作る技術です。</p>
+<table>
+<thead>
+<tr>
+<th>用語</th>
+<th>何か</th>
+<th>REST の代わりか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>REST</td>
+<td>URL と HTTP メソッドで操作を表す API の作り方</td>
+<td>全廃する側</td>
+</tr>
+<tr>
+<td><strong>Connect</strong></td>
+<td><code>POST /サービス名/メソッド名</code> に JSON を送る形式。<code>curl</code> でもブラウザの <code>fetch</code> でも呼べる</td>
+<td>はい(<strong>採用</strong>)</td>
+</tr>
+<tr>
+<td><strong>gRPC</strong></td>
+<td>同じ「サービス/メソッド」の考え方を、バイナリ(protobuf)と HTTP/2 で行う形式。速く、ストリーミングも得意</td>
+<td>はい(<strong>サービス同士に採用</strong>)</td>
+</tr>
+<tr>
+<td>gRPC-web</td>
+<td>gRPC のブラウザ向けの変形版</td>
+<td>はい(必要なら)</td>
+</tr>
+<tr>
+<td>GraphQL</td>
+<td>欲しい項目を問い合わせる形式</td>
+<td>一部だけ(<strong>問い合わせ(読み取り)専用</strong>)</td>
+</tr>
+<tr>
+<td>WASM</td>
+<td>Rust をブラウザの中で動かす仕組み</td>
+<td>いいえ(画面を作る技術)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>ブラウザの画面や <code>curl</code> から呼ぶ API は Connect</strong>(POST、JSON を RJSON で読み書き)。ブラウザの WASM は素の gRPC を話せず、Connect なら <code>fetch</code> のままで、<code>prost</code> を足さずに済む(画面のサイズも増えない)。</li>
+<li><strong>サービス同士の通信(サーバー間、重い処理、ストリーミング)は gRPC。</strong> 多くは Connect で足りるので、ストリーミングが必要になった所だけ gRPC に上げる。</li>
+<li><strong>GraphQL は、まとめて問い合わせたいときの読み取り専用。</strong> 書き込み(操作)には使わない。</li>
+<li><strong>WASM は画面を作る技術として、そのまま使う。</strong> 画面から呼ぶ API が Connect になっただけ。</li>
+<li>外部の規格が形を決めるもの(ACME、OAuth のコールバック、第三者の Webhook、ヘルスチェック、静的ファイル、OTLP)は、規格どおりの HTTP のまま。</li>
+<li><strong>迷ったら Connect。</strong></li>
+</ul>
+<h3>English</h3>
+<p><strong>These are not alternatives to unify; they sit at different layers.</strong> Only Connect, gRPC and GraphQL can replace REST; WASM is a way to build the UI.</p>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>What it is</th>
+<th>Replaces REST?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>REST</td>
+<td>API style that expresses operations through URLs and HTTP methods</td>
+<td>The thing being abolished</td>
+</tr>
+<tr>
+<td><strong>Connect</strong></td>
+<td><code>POST /Service/Method</code> with a JSON body; callable from <code>curl</code> and from a browser <code>fetch</code></td>
+<td>Yes (<strong>adopted</strong>)</td>
+</tr>
+<tr>
+<td><strong>gRPC</strong></td>
+<td>The same service/method idea over binary (protobuf) and HTTP/2; fast, good at streaming</td>
+<td>Yes (<strong>for service-to-service</strong>)</td>
+</tr>
+<tr>
+<td>gRPC-web</td>
+<td>A browser-friendly variant of gRPC</td>
+<td>Yes (if needed)</td>
+</tr>
+<tr>
+<td>GraphQL</td>
+<td>A query language: ask for exactly the fields you want</td>
+<td>Partly (<strong>read-only queries</strong>)</td>
+</tr>
+<tr>
+<td>WASM</td>
+<td>Runs Rust inside the browser</td>
+<td>No (a UI technology)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>APIs called from browser screens or <code>curl</code> use Connect</strong> (POST, JSON read and written with RJSON). Browser WASM cannot speak plain gRPC; with Connect it stays a <code>fetch</code>, and <code>prost</code> is not needed (the binary does not grow).</li>
+<li><strong>Service-to-service calls (server to server, heavy work, streaming) use gRPC.</strong> Connect is enough in most places; move a call to gRPC only where streaming is actually needed.</li>
+<li><strong>GraphQL is read-only</strong>, for queries that gather several pieces of data. It is not used for writes (operations).</li>
+<li><strong>WASM stays as the way to build the UI.</strong> The API it calls simply became Connect.</li>
+<li>Interfaces whose shape an outside standard dictates (ACME, OAuth callbacks, third-party webhooks, health checks, static files, OTLP) stay plain HTTP.</li>
+<li><strong>When in doubt, use Connect.</strong></li>
+</ul>
+<h3>Deutsch (KI-Übersetzung, sprachlich überarbeitet; noch nicht von Muttersprachlern geprüft)</h3>
+<p><strong>Es geht nicht darum, eine einzige Technik auszuwählen – die Begriffe liegen auf unterschiedlichen Ebenen.</strong> Als Ersatz für REST kommen nur Connect, gRPC und GraphQL in Frage; WASM dagegen ist eine Technik, mit der die Benutzeroberfläche gebaut wird.</p>
+<table>
+<thead>
+<tr>
+<th>Begriff</th>
+<th>Was ist das?</th>
+<th>Ersatz für REST?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>REST</td>
+<td>Ein API-Stil, bei dem Operationen über URLs und HTTP-Methoden ausgedrückt werden</td>
+<td>wird abgeschafft</td>
+</tr>
+<tr>
+<td><strong>Connect</strong></td>
+<td><code>POST /Dienst/Methode</code> mit JSON im Body; aufrufbar mit <code>curl</code> ebenso wie mit <code>fetch</code> im Browser</td>
+<td>ja (<strong>gewählt</strong>)</td>
+</tr>
+<tr>
+<td><strong>gRPC</strong></td>
+<td>Dasselbe Prinzip aus Dienst und Methode, aber über binäres protobuf und HTTP/2; schnell und gut für Streaming geeignet</td>
+<td>ja (<strong>zwischen Diensten</strong>)</td>
+</tr>
+<tr>
+<td>gRPC-web</td>
+<td>Eine für den Browser angepasste Variante von gRPC</td>
+<td>ja (bei Bedarf)</td>
+</tr>
+<tr>
+<td>GraphQL</td>
+<td>Abfragesprache, mit der man genau die benötigten Felder anfordert</td>
+<td>teilweise (<strong>nur für lesende Abfragen</strong>)</td>
+</tr>
+<tr>
+<td>WASM</td>
+<td>Führt Rust-Code direkt im Browser aus</td>
+<td>nein (Technik für die Oberfläche)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>APIs, die von Browseroberflächen oder per <code>curl</code> aufgerufen werden, verwenden Connect</strong> (POST; JSON wird mit RJSON gelesen und geschrieben). WASM im Browser kann kein reines gRPC sprechen. Mit Connect bleibt es bei einem gewöhnlichen <code>fetch</code>, und <code>prost</code> ist nicht nötig – die WASM-Datei wird dadurch nicht größer.</li>
+<li><strong>Für die Kommunikation zwischen Diensten (Server zu Server, rechenintensive Aufgaben, Streaming) wird gRPC eingesetzt.</strong> In den meisten Fällen reicht Connect aus; auf gRPC wird nur dort umgestellt, wo Streaming tatsächlich gebraucht wird.</li>
+<li><strong>GraphQL dient ausschließlich lesenden Abfragen</strong>, wenn mehrere Informationen gebündelt abgefragt werden sollen. Für Schreibzugriffe (Operationen) wird es nicht verwendet.</li>
+<li><strong>WASM bleibt die Technik für die Oberfläche.</strong> Geändert hat sich lediglich, dass die aufgerufene API nun auf Connect beruht.</li>
+<li>Schnittstellen, deren Form durch einen externen Standard festgelegt ist (ACME, OAuth-Callbacks, Webhooks von Drittanbietern, Health-Checks, statische Dateien, OTLP), bleiben gewöhnliches HTTP.</li>
+<li><strong>Im Zweifel: Connect.</strong></li>
+</ul>
+<h3>Русский (перевод выполнен с помощью ИИ и литературно отредактирован; носителями языка пока не проверен)</h3>
+<p><strong>Это не варианты, из которых нужно выбрать один, а технологии разных уровней.</strong> Заменить REST могут только Connect, gRPC и GraphQL; WASM же — это способ создания пользовательского интерфейса.</p>
+<table>
+<thead>
+<tr>
+<th>Термин</th>
+<th>Что это</th>
+<th>Заменяет REST?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>REST</td>
+<td>Стиль построения API, при котором операции выражаются через URL и HTTP-методы</td>
+<td>отменяется</td>
+</tr>
+<tr>
+<td><strong>Connect</strong></td>
+<td><code>POST /Сервис/Метод</code> с телом в формате JSON; вызывается как из <code>curl</code>, так и из браузерного <code>fetch</code></td>
+<td>да (<strong>выбран</strong>)</td>
+</tr>
+<tr>
+<td><strong>gRPC</strong></td>
+<td>Тот же принцип «сервис — метод», но поверх двоичного формата protobuf и HTTP/2; работает быстро и хорошо подходит для потоковой передачи</td>
+<td>да (<strong>для связи между сервисами</strong>)</td>
+</tr>
+<tr>
+<td>gRPC-web</td>
+<td>Адаптированный для браузера вариант gRPC</td>
+<td>да (при необходимости)</td>
+</tr>
+<tr>
+<td>GraphQL</td>
+<td>Язык запросов: клиент запрашивает ровно те поля, которые ему нужны</td>
+<td>частично (<strong>только запросы на чтение</strong>)</td>
+</tr>
+<tr>
+<td>WASM</td>
+<td>Позволяет выполнять код на Rust прямо в браузере</td>
+<td>нет (технология для интерфейса)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>API, которые вызываются из браузерных интерфейсов или через <code>curl</code>, строятся на Connect</strong> (POST; JSON читается и записывается через RJSON). Браузерный WASM не умеет работать с «чистым» gRPC. С Connect достаточно обычного <code>fetch</code>, а <code>prost</code> не требуется — размер WASM-файла не увеличивается.</li>
+<li><strong>Для обмена между сервисами (сервер — сервер, ресурсоёмкие задачи, потоковая передача) применяется gRPC.</strong> В большинстве случаев достаточно Connect; на gRPC переходят только там, где потоковая передача действительно необходима.</li>
+<li><strong>GraphQL используется только для чтения</strong>, когда нужно получить сразу несколько связанных данных. Для записи (операций) он не применяется.</li>
+<li><strong>WASM по-прежнему остаётся технологией для интерфейса.</strong> Изменилось лишь то, что вызываемый им API теперь построен на Connect.</li>
+<li>Интерфейсы, форма которых задана внешним стандартом (ACME, обратные вызовы OAuth, вебхуки сторонних сервисов, проверки работоспособности, статические файлы, OTLP), остаются обычным HTTP.</li>
+<li><strong>Если есть сомнения — выбирайте Connect.</strong></li>
+</ul>
+<h2>補足: ストリーミングの対応状況 (2026-11-07)</h2>
+<h3>日本語</h3>
+<ul>
+<li><strong>server-streaming は対応済み</strong>(<code>RPoem</code> の <code>open-runo-connect-*</code>、RPoem main <code>1570371</code>・<code>34cb595</code>)。Connect は <code>application/connect+json</code> のエンベロープ、gRPC / gRPC-web でも受ける。途中エラーは終端フレームで返し、件数・時間の上限、切断時の資源解放、実 TCP での <code>WatchEvents</code> 試験を通過。<strong>VPS には未反映</strong>。</li>
+<li><strong>使いどころ</strong>: 変更の監視、進捗の逐次通知、長い生成の逐次返却など、サーバーから複数回返したい所。1回で済む呼び出しは従来どおり Connect の単純呼び出し。client-streaming / 双方向は、必要になってから。</li>
+<li>独語・露語は未追記(日英のみ)。</li>
+</ul>
+<h3>English</h3>
+<ul>
+<li><strong>Server-streaming is supported</strong> (<code>open-runo-connect-*</code> in RPoem, main <code>1570371</code> / <code>34cb595</code>): <code>application/connect+json</code> envelopes, also via gRPC / gRPC-web; mid-stream errors end with a terminal frame; item/time limits, resource release on disconnect, and a real-TCP <code>WatchEvents</code> test pass. <strong>Not yet deployed to the VPS.</strong></li>
+<li><strong>When to use</strong>: watching changes, progress updates, incremental results. One-shot calls stay plain Connect unary. Client-streaming / bidirectional only when needed.</li>
+<li>German and Russian not yet added.</li>
+</ul>
+<h2>Windows インストーラー方針 / Windows installer policy</h2>
+<p><strong>日本語</strong>: インストーラーを持つ製品の Windows 版は、すべて <code>.exe</code>(Inno Setup/NSIS、必要なら PyInstaller 同梱)で配布する。PowerShell スクリプトは開発用に残すだけで、利用者向けの入口にしない。RMojo は <code>RMojo-Setup-x64/arm64.exe</code> を配布済み、2FastAPI は v0.3.1 から <code>2FastAPI-Setup-x64/arm64.exe</code>。RFastAPI は pip の wheel 配布でインストーラーを持たない(Windows でも <code>pip install rfastapi</code>)。
+<strong>English</strong>: Every product that has an installer ships its Windows build as an <code>.exe</code> (Inno Setup/NSIS, with PyInstaller bundling where needed); PowerShell scripts stay for development only. RMojo ships <code>RMojo-Setup-x64/arm64.exe</code>; 2FastAPI ships <code>2FastAPI-Setup-x64/arm64.exe</code> since v0.3.1. RFastAPI has no installer (wheel only: <code>pip install rfastapi</code>, also on Windows).</p>
+<h2>2026-11-16 対応した構文 / Newly supported syntax</h2>
+<p><strong>日本語</strong>: 集合型(<code>{1,2}</code>・集合内包表記・<code>set()</code>・<code>in</code>/<code>len</code>/反復・<code>add</code>/<code>remove</code>/<code>discard</code>/<code>clear</code>/<code>union</code>/<code>intersection</code>/<code>difference</code>)と連鎖代入(<code>a = b = v</code>、名前のみ)を追加。CPython と出力が一致(<code>tests/t8_sets.py</code>・<code>t9_chain.py</code>、差分0)。<strong>未対応</strong>: <code>try/else</code>、引数なしの <code>raise</code>、dict の <code>**</code> 展開、f文字列の入れ子の書式指定、集合の演算子(<code>|</code> <code>&amp;</code> <code>-</code>)。
+<strong>English</strong>: Added the set type (literals, set comprehensions, <code>set()</code>, <code>in</code>/<code>len</code>/iteration, <code>add</code>/<code>remove</code>/<code>discard</code>/<code>clear</code>/<code>union</code>/<code>intersection</code>/<code>difference</code>) and chained assignment (<code>a = b = v</code>, names only); output matches CPython (<code>tests/t8_sets.py</code>, <code>t9_chain.py</code>, 0 differences). <strong>Still unsupported</strong>: <code>try/else</code>, bare <code>raise</code>, <code>**</code> dict unpacking, nested f-string format specs, set operators (<code>|</code> <code>&amp;</code> <code>-</code>).</p>
+<h2>2026-11-16 追加対応(続き) / More syntax supported</h2>
+<p><strong>日本語</strong>: 集合演算子(<code>|</code> <code>&amp;</code> <code>^</code> <code>-</code>)、整数のビット演算(<code>|</code> <code>&amp;</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code>)、<code>try/else</code>、引数なし <code>raise</code>(再送出)、dict の <code>**</code> 展開、f文字列の入れ子の書式指定(<code>{x:{w}.{p}f}</code>)に対応。<code>tests/t10_flow.py</code>・<code>t11_misc.py</code> を追加し CPython との差分0。<strong><code>except</code> は型で振り分け</strong>(<code>except A:</code> / <code>except (A, B):</code> / <code>Exception</code>・<code>ArithmeticError</code>・<code>LookupError</code>、<code>tests/t12_except.py</code>)。型が合わなければ外側へ伝播。<strong>制限</strong>: 利用者定義の例外クラスの継承は未対応、<code>raise</code> の再送出は直近の例外。
+<strong>English</strong>: Added set operators (<code>|</code> <code>&amp;</code> <code>^</code> <code>-</code>), integer bit operations (<code>|</code> <code>&amp;</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code>), <code>try/else</code>, bare <code>raise</code> (re-raise), <code>**</code> dict unpacking and nested f-string format specs (<code>{x:{w}.{p}f}</code>). <code>tests/t10_flow.py</code> and <code>t11_misc.py</code> added; 0 differences vs CPython. <strong><code>except</code> now dispatches by type</strong> (<code>except A:</code>, <code>except (A, B):</code>, <code>Exception</code>/<code>ArithmeticError</code>/<code>LookupError</code>; <code>tests/t12_except.py</code>); unmatched errors propagate outward. <strong>Limits</strong>: user-defined exception class inheritance is unsupported, and a bare <code>raise</code> re-raises the most recent exception.</p>
+<h2>2026-11-16 速度と例外の継承 / Speed and exception inheritance</h2>
+<p><strong>日本語</strong>: <code>list.append</code> を専用の高速経路にし、素数ふるい(<code>tests/bench_list.py</code>、300万要素)が CPython の約3.5倍遅い → <strong>約1.2倍</strong>になった。利用者定義の例外クラスの継承に対応(<code>class NotFound(AppError)</code> を <code>except AppError:</code> / <code>except Exception:</code> が受ける、<code>tests/t13_userexc.py</code>、CPython と差分0)。<strong>未了</strong>: Snapdragon・BSD・iOS の実機/実行パッケージ(実機が手元に無い)、<code>while</code> と添字代入が中心のループは CPython の約1.5倍遅い(バイトコード化が要る)、WSL での Android ビルド。
+<strong>English</strong>: <code>list.append</code> got a dedicated fast path: the sieve benchmark (<code>tests/bench_list.py</code>, 3M elements) went from ~3.5x slower than CPython to <strong>~1.2x</strong>. User-defined exception class inheritance is supported (<code>class NotFound(AppError)</code> is caught by <code>except AppError:</code> / <code>except Exception:</code>; <code>tests/t13_userexc.py</code>, 0 differences vs CPython). <strong>Open</strong>: Snapdragon / BSD / iOS hardware or runnable packages (no devices at hand); <code>while</code> + index-assignment heavy loops are ~1.5x slower than CPython (needs a bytecode stage); Android build in WSL.</p>
+<h2>2026-11-17 到達点 / Status</h2>
+<p><strong>日本語</strong>: v0.4.1 公開(macOS/Linux x64+arm64、Android aarch64、<code>RMojo-Setup-x64/arm64.exe</code>)。Windows・Android実機・TVエミュレーター(i686)で確認済み。<code>sorted(set/tuple/dict/str)</code>を修正(<code>tests/t8_sorted_iter.py</code>)。未了: 実機Snapdragon、WSLでのLinux版NDKビルド。
+<strong>English</strong>: v0.4.1 released (macOS/Linux x64+arm64, Android aarch64, Windows x64/arm64 installers); verified on Windows, a real Android phone and the Android TV (i686) emulator. <code>sorted()</code> over set/tuple/dict/str fixed. Open: real Snapdragon hardware, Linux-NDK build inside WSL.</p>
+<h2>open-cpu の同梱と、アクセラレーターの扱い(2026-11-17)</h2>
+<ul>
+<li><strong>同梱済み(実行時に AVX-512BW &gt; AVX2 &gt; NEON &gt; スカラーを自動選択、<code>OPEN_CPU_MAX_ISA</code>で上限指定可)</strong>: RFastAPI(<code>--cpu</code>、長いクエリ文字列の探索)、RMojo(<code>rmojo cpu</code>、<code>str.find</code>/<code>str.count</code>)、open-web-server・open-easy-web(起動時の要約、<code>System/GetCpu</code>、FastCGIヘッダー走査)。実機はNEONをSnapdragon端末2台で、AVX-512BWはCIで確認(開発PCはAVX2まで)。</li>
+<li><strong>2FastAPI</strong>: 変換ツール(Python)で、実行時の計算処理を持たないため open-cpu は使わない。</li>
+<li><strong>open-cuda / aruaru-llm / open-directx は同梱しない</strong>: 共有基盤を1回だけVPSに入れ、各サイトはConnect/gRPCで呼ぶ方針(本ファイル冒頭の配備アーキテクチャ方針)に従う。</li>
+<li><strong>ブラウザ(Windows/Linux/Mac/Android/iPhone)</strong>: 計算はサーバー側で行うため、どの端末のブラウザからでも利用できる。RMojoのWASM(<code>wasm32-unknown-unknown</code>の<code>cargo check</code>は通過)は将来の遊び場候補。WASMでは open-cpu のSIMD自動選択は使わない。</li>
+<li><strong>スマホのアクセラレーター化</strong>: <code>open-cpu/remote</code>(<code>open-cpu-remote</code>)。実測では手元PCが速いため自動判断は「手元のみ」で、手元が非力な場合に効く。詳細は<code>open-cpu/remote/README.md</code>。</li>
+</ul>
+<h2>起動時の自動バージョンアップ(2026-11-17)/ Self-update at startup</h2>
+<p><strong>日本語</strong>: 起動のたびに前回の確認から24時間以上たっていれば、切り離した子プロセスで GitHub の最新リリースを調べ、新しければ取得して入れ替える(起動は遅くならない。更新は次回の起動から有効で、その旨を一度だけ表示)。<strong>リリースの <code>&lt;ファイル名&gt;.sha256</code> と一致したときだけ</strong>入れ替え、<code>.sha256</code> が無いリリース・GitHub 以外の取得先・先行版(-alpha 等)へは更新しない。信頼の根拠は GitHub への TLS と SHA-256(電子署名ではない)。手動実行と停止は下表。失敗は黙って次回に回し、理由は状態ディレクトリの <code>last_error</code> に残る。
+<strong>English</strong>: On each start, if 24 h have passed since the last check, a detached child process queries the latest GitHub release and, if newer, downloads and swaps it in (startup is not delayed; the update takes effect on the next start, announced once). It installs <strong>only if the SHA-256 matches the release's <code>&lt;file&gt;.sha256</code></strong>; releases without <code>.sha256</code>, non-GitHub hosts and pre-releases are refused. Trust = TLS to GitHub + SHA-256 (not a signature). Failures are silent and recorded in <code>last_error</code> in the state directory.</p>
+<ul>
+<li>RMojo: Linux/macOS/Android は <code>tar.gz</code> の <code>rmojo</code> を同じ場所へ rename で入れ替え(実行中でも安全)、Windows は公式 <code>RMojo-Setup-&lt;arch&gt;.exe</code> を静かに実行(利用者権限)。手動: <code>rmojo update</code>、停止: <code>RMOJO_NO_UPDATE=1</code>(<code>CI</code> 設定時も停止)。状態: <code>~/.rmojo/</code>。Windows 実機で v0.4.3 のダウンロード→SHA-256 検証→Setup 静か実行→アンインストールまで確認済み(2026-11-17)。</li>
+</ul>
+<h2>上流の新版への追従(2026-11-17)/ Following upstream releases</h2>
+<ul>
+<li><strong>定期試験</strong>: CI を毎日(UTC 03:23)実行し、最新の Python・Flask・Django・FastAPI・Starlette(RMojo は最新の CPython との差分試験)で再試験。失敗したら日付つきの issue を1件起こす。</li>
+<li><strong>easy-web.tokyo</strong>: <code>runo/scripts/refresh_versions.py</code> を VPS のタイマー(<code>easy-web-intros-refresh.timer</code>、1時間ごと)で実行し、RFastAPI・RMojo・2FastAPI・2FastAPI-VSC の最新版と上流(Python・Flask・Django・FastAPI・Starlette・Rust・Mojo)の最新版を各紹介ページと <code>/demo</code> に表示(<code>&lt;製品&gt;/versions.json</code>)。ページはダウンロード専用のまま。</li>
+<li><strong>未了</strong>: 上流の新版が出たときに、利用者の環境(Flask/Django 等)まで自動で上げる機能は無い(本製品が更新するのは本製品自身)。aruaru-llm の同梱は未着手(open-cpu は同梱済み)。iPhone・iPad には対応していない。</li>
+</ul>
+<h2>他OSでの自動更新の試験(2026-11-17)/ Updater tests on other OSes</h2>
+<p><strong>日本語</strong>: Android実機(arm64、Android 14)で、版を0.0.1に偽装したビルドが <code>rmojo update</code> で実リリース v0.4.3 を取得→SHA-256検証→置換し、次回起動で更新通知が出ることを確認(<code>cargo ndk -t arm64-v8a</code>、<code>adb</code>、Git Bashでは <code>MSYS_NO_PATHCONV=1</code> が要る)。macOS(x64/arm64)・Linux(x64/arm64)は CI の <code>update-test</code> ジョブ(版を0.0.1に偽装→実リリースへ更新→通知まで)で毎回確認。<strong>未了</strong>: iOS(実行パッケージが無く対象外)、Snapdragon/BSD実機。
+<strong>English</strong>: On a real Android 14 arm64 phone, a build disguised as 0.0.1 ran <code>rmojo update</code>, fetched the real v0.4.3, verified SHA-256, replaced itself, and announced the update on the next start (<code>cargo ndk -t arm64-v8a</code>; Git Bash needs <code>MSYS_NO_PATHCONV=1</code> for adb). macOS (x64/arm64) and Linux (x64/arm64) are covered on every CI run by the <code>update-test</code> job. <strong>Open</strong>: iOS (no runnable package), Snapdragon/BSD hardware.</p>
+<h2>2026-11-18 追記 / Addendum (v0.4.4)</h2>
+<p><strong>日本語</strong>: 更新の競合を修正。起動時に裏で動く更新ワーカーと明示の<code>rmojo update</code>が同じ<code>rmojo.new</code>を奪い合い、<code>No such file</code>で失敗した(CIのLinux/macOSで再現)。作業ファイル名にPIDを入れて解消、GitHub APIが取れない(レート制限)ときは<code>releases/latest</code>のリダイレクトで代替、失敗箇所をエラーに明記。<code>updater-e2e</code>ワークフロー(週次・手動)を追加し、Linux x64/arm64・macOS arm64で実リリースへの更新を確認。macOS Intelはランナーが動かず未確認。<strong>再開用メッセージ</strong>: 「<code>F:\RMojo</code> を開き <code>cargo test --release</code> で確認、PORTING.mdの未了(Snapdragon/BSD実機、macOS Intel)を続けて。」
+<strong>English</strong>: Fixed an updater race: the background worker spawned at startup and an explicit <code>rmojo update</code> fought over the same <code>rmojo.new</code> (reproduced in CI on Linux/macOS). The staged name now includes the PID; if the GitHub API fails (rate limit) it falls back to the <code>releases/latest</code> redirect; errors name the failing step. A weekly/manual <code>updater-e2e</code> workflow verifies updating to the real release on Linux x64/arm64 and macOS arm64 (macOS Intel: runner never started, unverified). <strong>Resume</strong>: open <code>F:\RMojo</code>, run <code>cargo test --release</code>, continue with Snapdragon/BSD hardware and macOS Intel.</p>
+<h2>2026-11-18 追記2 / Addendum 2</h2>
+<p><strong>日本語</strong>: <strong>Snapdragon実機</strong>: M06(SM7435=Snapdragon 7s Gen 2、Cortex-A55×4+A78×4)で v0.4.4 を実行し、<code>rmojo cpu</code>(neon/dotprod/lse等)と、版を0.0.1に偽装した <code>cargo ndk</code> ビルドの <code>rmojo update</code> → 実リリース v0.4.4 への置換を確認。<strong>BSD</strong>: GitHub の FreeBSD 14.2 仮想マシン(<code>freebsd.yml</code>、週次・手動)でビルド・全11試験・<code>rmojo cpu</code> が成功。BSD向けの配布物は無いので、更新は何もしないのが正しい動作(試験もそう直した)。実機のBSDは未確認。
+<strong>English</strong>: <strong>Snapdragon hardware</strong>: on the M06 (SM7435 = Snapdragon 7s Gen 2, Cortex-A55 x4 + A78 x4) v0.4.4 ran <code>rmojo cpu</code> (neon/dotprod/lse...), and a <code>cargo ndk</code> build disguised as 0.0.1 updated itself to the real v0.4.4 with <code>rmojo update</code>. <strong>BSD</strong>: the build, all 11 tests and <code>rmojo cpu</code> pass in a GitHub FreeBSD 14.2 VM (<code>freebsd.yml</code>, weekly/manual). There is no BSD release asset, so the updater correctly does nothing there (the test now says so). Real BSD hardware is unverified.</p>
+<h2>2026-11-22 追記: FreeBSD 14.5 での試験 / FreeBSD 14.5 test</h2>
+<p><strong>日本語</strong>: Windows 上の QEMU(WHPX)で起動した FreeBSD 14.5-RELEASE で、<code>cargo test --release</code> 11件成功、<code>rmojo update</code> は「最新です(0.4.4)」。BSD 用のリリース添付は無いので更新機能は何もしないのが正しい。詳細は <code>F:\runo\PORTING.md</code> 末尾。実機 BSD は未確認。
+<strong>English</strong>: On FreeBSD 14.5-RELEASE booted in QEMU (WHPX) on Windows, <code>cargo test --release</code> passes 11 tests and <code>rmojo update</code> prints &quot;up to date (0.4.4)&quot;. With no BSD release asset the updater correctly does nothing. See the end of <code>F:\runo\PORTING.md</code>. Real BSD hardware is unverified.</p>
+<h2>2026-11-23 追記: RFastAPI からの利用設計</h2>
+<p>RMojo を FastAPI 互換サーバー(RFastAPI)のハンドラ実行系にする設計を <code>RFastAPI/DESIGN-MOJO.md</code> に書いた。RMojo 側の必要作業は(1)<code>rmojo-core</code> へのライブラリ化(動作を変えない分割、<code>tests/run.py</code> 差分0)、(2)ステップ/時間/メモリ上限(実測で無限ループ・メモリ増加は現状止まらない、再帰のみ上限あり)、(3)<code>Program::call</code> API。実装は未着手。</p>
+<h2>2026-11-23 追記: ライブラリ化(段階1) / Library split (stage 1)</h2>
+<p><strong>日本語</strong>: <code>src/main.rs</code> を <code>src/lib.rs</code>(コア)と薄い <code>main.rs</code> に分け、公開API <code>compile_source(src)</code> / <code>CompiledProgram::call(name, &amp;[Value])</code>(<code>Value</code>=Int/Float/Bool/Str/Null)を追加。CPython との差分0(<code>tests/run.py</code>)・単体11件・<code>tests/api.rs</code> 成功。<strong>未了</strong>: <code>Limits</code>(ステップ数・時間・メモリ。<code>while True</code> と <code>list.append</code> は5秒でも止まらない実測のため新規実装が要る)、リスト/辞書の値、RFastAPI(<code>runtime:&quot;rmojo&quot;</code>)からの呼び出し。設計は <code>RFastAPI/DESIGN-MOJO.md</code>。
+<strong>English</strong>: <code>src/main.rs</code> is split into <code>src/lib.rs</code> (core) and a thin <code>main.rs</code>, with a public API <code>compile_source(src)</code> / <code>CompiledProgram::call(name, &amp;[Value])</code>. Zero differences against CPython, 11 unit tests and <code>tests/api.rs</code> pass. <strong>Open</strong>: <code>Limits</code> (steps/time/memory; infinite loops are not stopped today), list/dict values, and calling from RFastAPI (<code>runtime:&quot;rmojo&quot;</code>).</p>
+<h2>2026-11-23 追記: ステップ上限(段階2の一部) / Step limit</h2>
+<p><strong>日本語</strong>: <code>Limits{max_steps}</code> と <code>CompiledProgram::call_limited</code> を追加。while/for(型付き整数パスを含む)の反復ごとに1減らし、尽きると <code>LimitError: step limit exceeded</code>。無限の <code>while True</code>(list.append・型付き整数)が止まることを試験で確認、CPython との差分0。<strong>未了</strong>: 経過時間・メモリ上限、再帰以外の大きな単発処理(巨大な <code>range</code>・文字列の掛け算)、ForIn の反復、RFastAPI からの呼び出し。
+<strong>English</strong>: Added <code>Limits{max_steps}</code> and <code>call_limited</code>: each while/for iteration (including the typed-int path) costs one step; at zero the call fails with <code>LimitError</code>. Infinite loops now stop (tested); zero differences vs CPython. <strong>Open</strong>: wall-time and memory limits, large one-shot operations, ForIn iterations, and the RFastAPI call path.</p>
+<h2>2026-11-23 追記: 時間上限(段階1の続き) / Wall-time limit</h2>
+<p><strong>日本語</strong>: <code>Limits</code> に <code>max_ms</code> を追加(ループ1024回ごとに時計を確認、超過で <code>LimitError: time limit exceeded</code>)。無限ループ(整数・list.append)が100msで止まる試験を追加、<code>cargo test</code> 14件成功、CPython との差分0。<strong>未了</strong>: メモリ上限、巨大な <code>range</code>・文字列の掛け算など反復を伴わない単発処理、RFastAPI からの呼び出し(段階2: <code>rmojo-py</code>)。
+<strong>English</strong>: Added <code>Limits.max_ms</code> (clock checked every 1024 loop iterations; <code>LimitError: time limit exceeded</code>). Infinite loops stop at 100 ms (tested); all tests pass, zero diffs vs CPython. <strong>Open</strong>: memory limit, one-shot heavy operations, and the RFastAPI call path (stage 2).</p>
+<h2>2026-11-24 メモリ上限 / Memory caps</h2>
+<p>上記の上限を追加。<code>cargo test</code> 全成功。RFastAPI の段階0の未了(メモリ上限)は、要素数の上限で一部解消(RSS 上限は未了)。次は段階2 <code>rmojo-py</code>。
+Caps added; <code>cargo test</code> passes. RFastAPI stage-0's memory item is partly covered by the element cap (RSS cap open). Next: stage 2 <code>rmojo-py</code>.</p>
+<h2>2026-11-25 現況・未了 / Status and open items</h2>
+<h3>日本語</h3>
+<p>現状: Mojo との互換を目指す言語。見た目は Python 構文、中身は Rust(C++ なし)。最近は実行の上限を追加した(ループ回数、時間 Limits.max_ms、リスト・文字列・range の要素数の上限で MemoryError)。POLICY.md も新設した。残り: Mac・iPhone の実機での確認(ここには実機がありません)。翻訳: AI 翻訳(ja/en 以外)、ネイティブの確認はまだです。</p>
+<h3>English</h3>
+<p>Status: a language aiming at Mojo compatibility: Python syntax on the surface, Rust inside (no C++). Recently it gained execution limits (loop steps, a time limit Limits.max_ms, and element-count caps on lists, strings and ranges that raise MemoryError). POLICY.md was also added. Open: checks on a real Mac and iPhone (no such devices here). Translations: AI-translated (other than ja/en), not yet checked by native speakers.</p>
+<p>&lt;!-- directive-20261125-1130 --&gt;</p>
+<h2>2026-11-25 指示(11:30 まで確認不要) / Directive (no confirmation until 11:30)</h2>
+<p><strong>日本語</strong>: 2026-11-25 11:30 まで、未了は確認なしで完成まで自動で進める。需要が少ない・必要性が低いと判断される、あるいは1から大規模に作り直す必要があっても、別の方式で済ませず、正面から作り直す。同時に開発する対象: COBOL_to・Java_to・RFastAPI・2RFastAPI(他の言語・フレームワークから RFastAPI 互換へ。Node.js・TypeScript は例外的に選べ、選ばない選択も可能)・RMojo・RPoRea(RPoem と Reaxt の統合)・2RPoRea(他の言語・フレームワークから RPoRea へ)・Reaxt(React+Next.js+Nuxt.js+Nest.js の統合)。1つ変えたら他を確認し、README・CLAUDE・PORTING・POLICY を日英で同じ日に更新する。
+<strong>English</strong>: Until 2026-11-25 11:30, carry unfinished work through to completion automatically without asking. Even if demand looks low or a large from-scratch rewrite is needed, do not substitute another approach; do the real work. Developed together: COBOL_to, Java_to, RFastAPI, 2RFastAPI (converts other languages and frameworks to RFastAPI-compatible code; Node.js and TypeScript are an optional exception and choosing neither is allowed), RMojo, RPoRea (RPoem and Reaxt integrated), 2RPoRea (converts other languages and frameworks to RPoRea) and Reaxt (React + Next.js + Nuxt.js + Nest.js integrated). When one changes, check the others and update README, CLAUDE, PORTING and POLICY in Japanese and English the same day.</p>
+<p>&lt;!-- directive-20261125-mojo --&gt;</p>
+<h2>2026-11-25 追記: RFastAPI は Mojo から使えること / Addendum: RFastAPI must be usable from Mojo</h2>
+<p><strong>日本語</strong>: RFastAPI は <strong>Mojo から使用できる仕様</strong>を保つ(Python 構文・Rust 実装・Mojo 対応、Windows では RMojo の <code>compat/wsl-bridge</code> 経由で WSL 上の Mojo を使う)。2RFastAPI の変換結果も Mojo から使えること。現状: <code>mojo/</code> は参照実装で、段階B・Cのサーバーは実験的。Mojo からの呼び出しの実機確認は、確認済みの範囲だけを「確認済み」と書く。11:30 まで確認なしで自動で進める。
+<strong>English</strong>: RFastAPI keeps the <strong>specification of being usable from Mojo</strong> (Python syntax, Rust core, Mojo support; on Windows the real Mojo in WSL is driven through RMojo's <code>compat/wsl-bridge</code>). Output of 2RFastAPI must be usable from Mojo too. Current state: <code>mojo/</code> is a reference implementation and its stage B/C servers are experimental. Only what was actually run is called &quot;verified&quot;. Continue automatically without asking until 11:30.</p>
+<h2>2026-11-25 追記: COBOL→Mojo 変換(最小範囲) / COBOL to Mojo (small scope)</h2>
+<p><strong>日本語</strong>: <code>tools/cobol2mojo/cobol_py2mojo.py</code> を追加。COBOL_to の Python 出力(<code>--target fastapi</code> の <code>programs/*.py</code>)を読み、整数・文字列の項目、段落、PERFORM、IF、WHILE、加減乗算、<code>_tdiv</code>/<code>_rdiv</code>/<code>_fmt</code>、DISPLAY、GO TO、STOP RUN だけを <code>.mojo</code> に変換する。それ以外は変換せず TODO として報告する。WSL(Ubuntu-24.04、<code>/root/mojo-venv</code>、Mojo 1.2)で <code>tools/cobol2mojo/verify.sh</code> を使い、COBOL_to の試験用20本のうち <strong>hello・calc・eval・eval2 の4本で Python 出力と完全一致</strong>(警告なし、1本あたり約7〜11秒。ほぼコンパイル時間)。<strong>TODO(16本)</strong>: comp3・features・search1(表=リスト項目)、fileio・merge1・sort1・sort2・sql1(ファイル入出力)、sql2〜sql7(SQL)、inspect2(INSPECT)、misc(DISPLAY の別形式)。
+<strong>English</strong>: Added <code>tools/cobol2mojo/cobol_py2mojo.py</code>. It reads COBOL_to's Python output (<code>programs/*.py</code> from <code>--target fastapi</code>) and converts only integer/string fields, paragraphs, PERFORM, IF, WHILE, + - *, <code>_tdiv</code>/<code>_rdiv</code>/<code>_fmt</code>, DISPLAY, GO TO and STOP RUN into <code>.mojo</code>; anything else is reported as TODO, not converted. Verified in WSL (Ubuntu-24.04, <code>/root/mojo-venv</code>, Mojo 1.2) with <code>tools/cobol2mojo/verify.sh</code>: of COBOL_to's 20 sample programs, <strong>hello, calc, eval and eval2 match the Python output exactly</strong> (no warnings; about 7 to 11 s each, mostly compile time). <strong>TODO (16)</strong>: comp3, features, search1 (tables/list fields), fileio, merge1, sort1, sort2, sql1 (file I/O), sql2 to sql7 (SQL), inspect2 (INSPECT), misc (another DISPLAY form).</p>
+<h2>2026-11-26 cobol2mojo の拡張(12/20本が一致) / cobol2mojo extended (12 of 20 match)</h2>
+<p><strong>日本語</strong>: <code>tools/cobol2mojo/cobol_py2mojo.py</code> を拡張した。追加: 表(<code>[0]*N</code> → <code>List[Int]</code>)、段落内の局所変数、<code>abs</code>・<code>10 ** k</code>、改行なしの DISPLAY、文字列操作(連結・UNSTRING の分割・数え上げ・置換・大文字化・数字判定・INSPECT の検索/切り出し/先頭一致回数)、ファイル入出力(<code>_FILES</code> の固定長レコードの OPEN/READ/WRITE/CLOSE と FILE STATUS)、SORT/MERGE(ファイル読込・安定ソート・書き出し、INPUT/OUTPUT PROCEDURE)。CALL は Python と同じく例外で停止する。WSL(Ubuntu-24.04、Mojo 1.2)の <code>verify.sh</code> で、<strong>hello・calc・eval・eval2・comp3・features・search1・inspect2・fileio・merge1・sort1・sort2 の12本が Python 出力と完全一致</strong>(Mojo の警告・エラーなし)。<strong>TODO(8本)</strong>: sql1〜sql7(Python 側の <code>SQL_HANDLER</code>=SQL 処理系を Mojo に写す必要があり未着手)、misc(Python 自身が CALL &quot;GREET&quot; で NotImplementedError になり正常出力が無いため、一致を確認できない。変換自体はでき、Mojo も同じ例外で止まる)。数値の読み取り <code>_num</code> は Python の <code>int()</code> のうち符号と数字だけを扱う(<code>1_0</code> 等は未対応)。
+<strong>English</strong>: Extended <code>tools/cobol2mojo/cobol_py2mojo.py</code> with tables (<code>[0]*N</code> to <code>List[Int]</code>), paragraph locals, <code>abs</code> and <code>10 ** k</code>, DISPLAY without newline, string operations (concatenation, UNSTRING split, count, replace, upper, numeric test, INSPECT find/slice/leading count), file I/O (fixed-length records from <code>_FILES</code>: OPEN/READ/WRITE/CLOSE with FILE STATUS) and SORT/MERGE (read files, stable sort, write, INPUT/OUTPUT PROCEDURE). CALL raises, as in Python. With <code>verify.sh</code> in WSL (Ubuntu-24.04, Mojo 1.2), <strong>12 programs match the Python output exactly: hello, calc, eval, eval2, comp3, features, search1, inspect2, fileio, merge1, sort1, sort2</strong> (no Mojo warnings or errors). <strong>TODO (8)</strong>: sql1 to sql7 (the Python <code>SQL_HANDLER</code>, an SQL engine, must be mirrored in Mojo; not started) and misc (Python itself raises NotImplementedError at CALL &quot;GREET&quot;, so there is no normal output to compare; it converts, and Mojo stops with the same error). <code>_num</code> handles only sign and digits of Python's <code>int()</code> (no <code>1_0</code> etc.).</p>
+<h2>2026-11-26 cobol2mojo: SQL・CALL を Python 連携で対応(チェックポイント) / SQL and CALL through the Python bridge (checkpoint)</h2>
+<p><strong>日本語</strong>: SQL(<code>SQL_HANDLER</code>・カーソル・PREPARE)と CALL の文は、Mojo の Python 連携(<code>std.python</code>)で、生成元の COBOL_to モジュールのソースを埋め込んで実行する(sqlite3 は Python 側の標準のまま)。項目は文ごとに Mojo⇔Python で同期する。CALL の登録先は <code>tools/cobol2mojo/c2m_external.py</code>(<code>register(EXTERNAL)</code>)で、<code>verify.sh</code> が Python 側・Mojo 側の両方に同じ登録をする。実測: <strong>misc と sql1 は Python 出力と一致</strong>(Mojo の警告・エラーなし)。sql2〜sql7 は変換はできており、20本まとめての再検証が実行中(未確認)。注意: SQL は Mojo 自前ではなく Python の sqlite3 を呼ぶ方式で、純 Mojo の SQL 処理系は未着手。
+<strong>再開用メッセージ</strong>: <code>F:\RMojo</code> で <code>python -X utf8 tools/cobol2mojo/cobol_py2mojo.py F:\_work_mojo3\programs F:\_work_mojo4m</code> を実行し、WSL(Ubuntu-24.04)で <code>bash /mnt/f/RMojo/tools/cobol2mojo/verify.sh /mnt/f/_work_mojo3 /mnt/f/_work_mojo4m sql2 sql3 sql4 sql5 sql6 sql7</code> を実行して結果を確認する。DIFF なら <code>/tmp/c2m_err_&lt;名前&gt;.txt</code> を見て直す。確認できたものだけを日英で記録して push する。
+<strong>English</strong>: SQL statements (<code>SQL_HANDLER</code>, cursors, PREPARE) and CALL now run through Mojo's Python interop (<code>std.python</code>): the generated COBOL_to module source is embedded and exec'd, so sqlite3 stays on the Python side. Fields are synced between Mojo and Python around each such statement. CALL targets are registered in <code>tools/cobol2mojo/c2m_external.py</code> (<code>register(EXTERNAL)</code>), and <code>verify.sh</code> applies the same registration on both sides. Measured: <strong>misc and sql1 match the Python output</strong> (no Mojo warnings or errors). sql2 to sql7 convert; the full 20-program re-check is still running (unverified). Note: SQL calls Python's sqlite3, not a pure-Mojo SQL engine (not started).
+<strong>Resume message</strong>: in <code>F:\RMojo</code>, run <code>python -X utf8 tools/cobol2mojo/cobol_py2mojo.py F:\_work_mojo3\programs F:\_work_mojo4m</code>, then in WSL (Ubuntu-24.04) run <code>bash /mnt/f/RMojo/tools/cobol2mojo/verify.sh /mnt/f/_work_mojo3 /mnt/f/_work_mojo4m sql2 sql3 sql4 sql5 sql6 sql7</code>. For a DIFF, read <code>/tmp/c2m_err_&lt;name&gt;.txt</code> and fix. Record only verified results in Japanese and English, then push.</p>
+<h2>2026-11-26 cobol2mojo: 20本すべて一致 / all 20 samples match</h2>
+<p><strong>日本語</strong>: 直前のチェックポイントの再検証が終わり、WSL(Ubuntu-24.04、Mojo 1.2)の <code>verify.sh</code> で <strong>COBOL_to の試験用20本すべて(hello・calc・eval・eval2・comp3・features・search1・inspect2・fileio・merge1・sort1・sort2・misc・sql1〜sql7)が Python 出力と完全一致</strong>(Mojo の警告・エラーなし)。前節の「sql2〜sql7 は未確認」はこれで解消。ただし SQL と CALL は Mojo の Python 連携で Python 側(sqlite3・登録関数)を呼ぶ方式で、純 Mojo の SQL 処理系は未着手。misc の CALL は試験用の登録先 <code>c2m_external.py</code> を使った比較。
+<strong>English</strong>: The re-check from the previous checkpoint finished. With <code>verify.sh</code> in WSL (Ubuntu-24.04, Mojo 1.2), <strong>all 20 COBOL_to sample programs (hello, calc, eval, eval2, comp3, features, search1, inspect2, fileio, merge1, sort1, sort2, misc, sql1 to sql7) match the Python output exactly</strong> (no Mojo warnings or errors), which resolves the &quot;sql2 to sql7 unverified&quot; note above. SQL and CALL still go through Mojo's Python interop (sqlite3 and the registered functions run in Python); a pure-Mojo SQL engine is not started. misc's CALL is compared using the test registry <code>c2m_external.py</code>.</p>
+<h2>2026-11-27 追記: 純 Mojo の SQL への手がかり(FFI で SQLite を直接呼べる) / Lead for a pure-Mojo SQL path (calling SQLite directly over FFI)</h2>
+<p><strong>日本語</strong>: SQL を Python の sqlite3 に頼らず Mojo だけで動かす道を調べた。<strong>実測</strong>: WSL(Ubuntu-24.04、Mojo 1.2)で、Mojo から C の <code>libsqlite3.so.0</code> を直接呼べた(<code>from std.ffi import OwnedDLHandle</code>、<code>OwnedDLHandle(&quot;libsqlite3.so.0&quot;).get_function[Int32](&quot;sqlite3_libversion_number&quot;)()</code> が <code>3045001</code> を返す)。書き方の落とし穴: <code>get_function</code> の型引数は関数型ではなく<strong>戻り値の型</strong>(<code>get_function[Int32](&quot;名前&quot;)</code>)で、引数は呼ぶときに渡す。これで <code>sqlite3_open</code>・<code>sqlite3_prepare_v2</code>・<code>sqlite3_bind_*</code>・<code>sqlite3_step</code>・<code>sqlite3_column_*</code> を使う純 Mojo の <code>SQL_HANDLER</code> を書けば、Python を介さずに済む見込み。<strong>まだ作っていない理由(正直に)</strong>: 現在の変換は COBOL_to の Python 出力を Mojo へ訳す方式で、SQL の文は <code>_c, _r = SQL_HANDLER(..)</code>・<code>self._cur[名前] = [_r, 0]</code>・<code>SQL_NULL</code> との比較など、Python のタプル展開・辞書・リストを使う形で出る(<code>COBOL_to/src/convert.rs</code> の約3500〜3700行)。これらを全部 Mojo の文へ訳す(カーソル・PREPARE・NULL 指示変数を含む)のは大きな作業で、20本の一致を保つ再検証が要る。<strong>次の手</strong>: (1) 純 Mojo の <code>SQL_HANDLER</code>(open/exec/行の取得/SQLCODE)を試作して sql1 で Python 版と比較、(2) 変換器にタプル展開・カーソルの辞書の訳を足す。それまで SQL は従来どおり Mojo の Python 連携(20本すべて一致)。
+<strong>English</strong>: I looked into running SQL in pure Mojo without Python's sqlite3. <strong>Measured</strong>: in WSL (Ubuntu-24.04, Mojo 1.2), Mojo called the C library <code>libsqlite3.so.0</code> directly (<code>from std.ffi import OwnedDLHandle</code>; <code>OwnedDLHandle(&quot;libsqlite3.so.0&quot;).get_function[Int32](&quot;sqlite3_libversion_number&quot;)()</code> returned <code>3045001</code>). Pitfall: the type argument of <code>get_function</code> is the <strong>return type</strong>, not a function type (<code>get_function[Int32](&quot;name&quot;)</code>), and the arguments are passed at the call. A pure-Mojo <code>SQL_HANDLER</code> built on <code>sqlite3_open</code>, <code>sqlite3_prepare_v2</code>, <code>sqlite3_bind_*</code>, <code>sqlite3_step</code> and <code>sqlite3_column_*</code> should therefore avoid Python entirely. <strong>Why it is not built yet (honestly)</strong>: the converter translates COBOL_to's Python output into Mojo, and SQL statements come out as Python tuple unpacking, dicts and lists (<code>_c, _r = SQL_HANDLER(..)</code>, <code>self._cur[name] = [_r, 0]</code>, comparisons with <code>SQL_NULL</code>; about lines 3500-3700 of <code>COBOL_to/src/convert.rs</code>). Translating all of that to Mojo statements (cursors, PREPARE, NULL indicator variables) is a large job that needs the 20-program match to be re-verified. <strong>Next</strong>: (1) prototype a pure-Mojo <code>SQL_HANDLER</code> (open/exec/fetch/SQLCODE) and compare with the Python version on sql1; (2) teach the converter tuple unpacking and the cursor dict. Until then SQL keeps using Mojo's Python interop (all 20 programs match).</p>
+<h2>2026-11-27 追記(2): 純 Mojo の SQL_HANDLER を試作して動いた / Pure-Mojo SQL_HANDLER prototype works</h2>
+<p><strong>日本語</strong>: 前節で「次の手」にした (1) を実施。<code>tools/cobol2mojo/c2m_sql.mojo</code> に、C の <code>libsqlite3.so.0</code> を FFI で直接呼ぶ純 Mojo の <code>SqlRt.handler(sql, params) -&gt; SQLCODE</code>(行は <code>rt.rows</code> に文字列で入る。NULL は COBOL_to と同じ <code>\x00NULL</code>)を試作した。WSL(Ubuntu-24.04、Mojo 1.2)で <code>mojo tools/cobol2mojo/c2m_sql.mojo</code> を実行し、sql1 と同じ文の結果が出た: <code>CREATE</code>=0、<code>COUNT(*)</code>=3、<code>SELECT … WHERE ID = ?</code>=<code>BOB 20.25</code>、該当なし=0行(変換側の <code>_r</code> が空なら SQLCODE 100 にする既存の規則と同じ形)、カーソル相当の <code>AMT &gt; 6 ORDER BY ID</code>=<code>ROW 1 ALICE</code> <code>ROW 2 BOB</code>、構文エラー=-1(Python 版の <code>sqlite3.Error</code> → -1 と同じ)。<strong>Mojo の警告・エラーなし</strong>(<code>alloc</code> は使わず <code>List[Int]</code> を出力引数の置き場にした)。<strong>まだ</strong>: 変換器への組み込み(タプル展開 <code>_c, _r = SQL_HANDLER(..)</code>・カーソルの辞書 <code>self._cur[名前] = [_r, 0]</code>・<code>SQL_NULL</code> との比較を Mojo の文へ訳す)と、20本の再検証。浮動小数の文字列表現(Python の <code>str(float)</code> と SQLite の <code>column_text</code>)が桁によって違う可能性は未検証。
+<strong>English</strong>: Did step (1) of the previous section's &quot;next steps&quot;. <code>tools/cobol2mojo/c2m_sql.mojo</code> prototypes a pure-Mojo <code>SqlRt.handler(sql, params) -&gt; SQLCODE</code> that calls the C <code>libsqlite3.so.0</code> over FFI (rows land in <code>rt.rows</code> as strings; NULL is the same <code>\x00NULL</code> as COBOL_to). Running <code>mojo tools/cobol2mojo/c2m_sql.mojo</code> in WSL (Ubuntu-24.04, Mojo 1.2) reproduced sql1's statements: <code>CREATE</code> = 0, <code>COUNT(*)</code> = 3, <code>SELECT … WHERE ID = ?</code> = <code>BOB 20.25</code>, no match = 0 rows (the same shape as the existing rule where an empty <code>_r</code> becomes SQLCODE 100), a cursor-like <code>AMT &gt; 6 ORDER BY ID</code> = <code>ROW 1 ALICE</code> and <code>ROW 2 BOB</code>, and a syntax error = -1 (same as the Python version's <code>sqlite3.Error</code> → -1). <strong>No Mojo warnings or errors</strong> (no <code>alloc</code>; a <code>List[Int]</code> holds the output arguments). <strong>Not yet</strong>: wiring it into the converter (translating the tuple unpacking <code>_c, _r = SQL_HANDLER(..)</code>, the cursor dict <code>self._cur[name] = [_r, 0]</code> and comparisons with <code>SQL_NULL</code> into Mojo statements) and the 20-program re-check. Whether Python's <code>str(float)</code> and SQLite's <code>column_text</code> differ for some magnitudes is unverified.</p>
+<h2>2026-11-27 追記: SQL を純 Mojo で変換(Python 連携なし) / Update: SQL translated to pure Mojo</h2>
+<p><strong>日本語</strong>: <code>tools/cobol2mojo</code> が、COBOL_to の Python 出力にある SQL 文(<code>SQL_HANDLER</code>・SQLCODE・NULL 指示変数・カーソルの OPEN/FETCH/CLOSE・PREPARE/EXECUTE・<code>_sqlnum</code>)を、Python の埋め込みなしの Mojo に訳すようになった。実行時は <code>c2m_sql.mojo</code>(C の <code>libsqlite3</code> を FFI で直接呼ぶ <code>SqlRt</code>)を生成物へ取り込む。<strong>実測</strong>(WSL Ubuntu-24.04、Mojo 1.2): COBOL_to の試験用20本すべてが Python 出力と一致(<code>verify.sh</code>)、うち sql1〜sql7 は生成物に <code>_pyx</code>(Python 連携)が0。認識できない SQL の形が出たら、従来どおり Python 連携に戻る(失敗させない)。COMMIT/ROLLBACK は開いたトランザクションが無ければ 0 を返す(Python 版と同じ)。<strong>未了</strong>: ファイル SORT/MERGE の一部(merge1・sort1・sort2)と misc(CALL)は、まだ Python 連携を使っている。<code>COBOL_SQL_DB</code>(DB ファイル指定)は純 Mojo 版では未対応(常にメモリ DB)。
+<strong>English</strong>: <code>tools/cobol2mojo</code> now translates the SQL statements found in COBOL_to's Python output (<code>SQL_HANDLER</code>, SQLCODE, NULL indicator variables, cursor OPEN/FETCH/CLOSE, PREPARE/EXECUTE, <code>_sqlnum</code>) into Mojo with no embedded Python. At run time the generated file includes <code>c2m_sql.mojo</code> (<code>SqlRt</code>, which calls C <code>libsqlite3</code> directly over FFI). <strong>Measured</strong> (WSL Ubuntu-24.04, Mojo 1.2): all 20 COBOL_to sample programs match the Python output (<code>verify.sh</code>), and sql1 to sql7 contain zero <code>_pyx</code> (Python bridge) calls. If an unrecognised SQL shape appears, it falls back to the Python bridge as before (it does not fail). COMMIT/ROLLBACK return 0 when no transaction is open, as in the Python version. <strong>Open</strong>: file SORT/MERGE parts (merge1, sort1, sort2) and misc (CALL) still use the Python bridge; <code>COBOL_SQL_DB</code> (DB file selection) is not supported in the pure-Mojo path (always an in-memory DB).</p>
+<h2>2026-11-27 追記(2): ファイル SORT/MERGE の不要な Python 連携を除去 / Update (2): no needless Python bridge for SORT/MERGE</h2>
+<p><strong>日本語</strong>: merge1・sort1・sort2 は文を全部 Mojo に訳せているのに、ファイル SORT/MERGE のループ変数(タプル)を「Python が必要」と誤判定し、使われない Python 連携の部品(<code>_pyx</code> など)を出力に含めていた。判定から <code>for</code> の対象を外し、<strong>Python 連携が残るのは CALL を使う misc だけ</strong>になった。20本すべてが Python 出力と一致(<code>verify.sh</code>、WSL Ubuntu-24.04、Mojo 1.2)。<strong>未了</strong>: misc の <code>CALL</code>(登録した外部関数を呼ぶ部分)の純 Mojo 化、<code>COBOL_SQL_DB</code> の対応。
+<strong>English</strong>: merge1, sort1 and sort2 were fully translated to Mojo, but the loop variable (a tuple) of the file SORT/MERGE was misjudged as needing Python, so unused Python-bridge parts (<code>_pyx</code> and so on) were included in the output. <code>for</code> targets are now excluded from that check, and <strong>only misc (which uses CALL) keeps the Python bridge</strong>. All 20 programs still match the Python output (<code>verify.sh</code>, WSL Ubuntu-24.04, Mojo 1.2). <strong>Open</strong>: a pure-Mojo <code>CALL</code> (calling registered external functions) for misc, and <code>COBOL_SQL_DB</code> support.</p>
+<h2>2026-11-27 追記(3): 純 Mojo の SQL で DB ファイルを指定できる(COBOL_SQL_DB) / Update (3): COBOL_SQL_DB in pure-Mojo SQL</h2>
+<p><strong>日本語</strong>: 純 Mojo の SQL 処理系が、Python 版と同じく環境変数 <code>COBOL_SQL_DB</code> で SQLite の DB ファイルを指定できるようになった(未設定ならメモリ DB)。<strong>実測</strong>: <code>COBOL_SQL_DB=/tmp/x.db</code> で sql1 を実行するとファイルが作られ、出力は従来と同じ。20本すべて Python 出力と一致(<code>verify.sh</code>)。<strong>補足</strong>: misc の <code>CALL</code> は、呼び先が Python で登録する外部関数(<code>EXTERNAL</code>)なので、Python 連携を使うのが仕様。純 Mojo で呼ぶには Mojo 側の登録先が別途必要(未着手)。
+<strong>English</strong>: The pure-Mojo SQL runtime can now select the SQLite database file through the environment variable <code>COBOL_SQL_DB</code>, as the Python version does (in-memory DB when unset). <strong>Measured</strong>: running sql1 with <code>COBOL_SQL_DB=/tmp/x.db</code> creates the file and prints the same output as before; all 20 programs still match the Python output (<code>verify.sh</code>). <strong>Note</strong>: misc's <code>CALL</code> targets external functions registered from Python (<code>EXTERNAL</code>), so using the Python bridge is by design; calling them from pure Mojo would need a separate Mojo-side registry (not started).</p>
+<h2>2026-11-27 追記(4): CALL の純 Mojo 化 / Update (4): pure-Mojo CALL</h2>
+<p><strong>日本語</strong>: <code>cobol_py2mojo.py</code> の第3引数に Mojo ファイルを渡すと(<code>python3 cobol_py2mojo.py &lt;programs&gt; &lt;out&gt; c2m_external.mojo</code>)、<code>def c2m_ext_名前(引数...) raises -&gt; Int</code> と書いた関数が <code>CALL &quot;名前&quot; USING ...</code> の呼び先になる(出力にそのファイルを取り込む。USING の項目は型つきの引数)。登録された呼び先だけの場合、Python 連携(<code>_pyinit</code> など)は出力に入らない。登録のない名前は従来どおり Python 連携または「登録されていない」エラー。<code>tools/cobol2mojo/c2m_external.mojo</code> に GREET を置いた。<strong>実測</strong>: COBOL_to の試験20本を WSL Ubuntu-24.04(Mojo 1.2)で Python 出力と比べ、20本すべて一致(misc は Python 連携なし)。<strong>限界</strong>: 戻り値は捨てる、引数は USING の項目をそのまま渡す(BY REFERENCE の書き戻しなし)。
+<strong>English</strong>: Passing a Mojo file as the third argument of <code>cobol_py2mojo.py</code> (<code>python3 cobol_py2mojo.py &lt;programs&gt; &lt;out&gt; c2m_external.mojo</code>) makes functions written as <code>def c2m_ext_NAME(args...) raises -&gt; Int</code> the targets of <code>CALL &quot;NAME&quot; USING ...</code> (the file is included in the output; USING items are typed arguments). When every CALL target is registered this way, no Python bridge (<code>_pyinit</code> etc.) is emitted. Unregistered names keep the old behaviour (Python bridge or the &quot;not registered&quot; error). <code>tools/cobol2mojo/c2m_external.mojo</code> provides GREET. <strong>Measured</strong>: COBOL_to's 20 sample programs compared with the Python output in WSL Ubuntu-24.04 (Mojo 1.2): all 20 match (misc runs with no Python bridge). <strong>Limits</strong>: the return value is discarded and arguments are passed by value (no BY REFERENCE write-back).</p>
+<h2>Versionless API の方針 / Versionless API policy (2026-11-25)</h2>
+<p><strong>日本語</strong>: このリポジトリのAPIは <strong>Versionless</strong>(URL・パッケージ名に <code>v1</code> 等を付けず、互換性を壊さず足すだけで進化させる)。欄は足すだけ・足す欄は省略可能・知らない欄は無視・名前変更は新名を足して旧を非推奨に(期限は既定で6か月以上、使用0を確認してから削除)・enumは未知の値を許容・安全上の緊急修正は例外。既存の <code>.v1</code> は呼び出し側を壊さないよう当面残し、版なしの別名を追加して段階的に畳む。詳細・出典は <a href="https://github.com/aon-co-jp/runo/blob/main/API-POLICY.md"><code>runo/API-POLICY.md</code></a> 末尾。適用はこれから順に行う。
+<strong>English</strong>: This repository's APIs are <strong>Versionless</strong>: no <code>v1</code> in URLs or package names; evolve by adding only, without breaking compatibility. Only add fields, new fields are optional, ignore unknown fields, rename by adding the new name and deprecating the old (default deadline 6 months or more, remove only after confirming zero use), tolerate unknown enum values, emergency security fixes are the exception. Existing <code>.v1</code> names stay for now so callers do not break; a versionless alias is added and <code>.v1</code> is retired in stages. Details and sources: the end of <a href="https://github.com/aon-co-jp/runo/blob/main/API-POLICY.md"><code>runo/API-POLICY.md</code></a>. Rollout is step by step.</p>
+<h2>完成まで作り切る方針 / Finish everything policy (2026-11-27)</h2>
+<p><strong>日本語</strong>: 全リポジトリで、<strong>未確認は自動で確認し、未実施は実施し、未了は完成させる</strong>(確認を求めず進める)。使用頻度が低いと判断される機能や、<strong>1から作り直す大規模開発になる内容でも、やめずに最後まで開発・TEST・DEBUGする</strong>(別の方式で済ませない、後回しにしない)。進め方: 調査(英語・日本語の検索とGitHub) → 設計 → 実装 → 実機/実データで確認 → 失敗は原因を直して再試験 → README・CLAUDE・PORTING・POLICY を日英で更新 → push。「できた」と書くのは実測した範囲だけ、確認できなかった所は「未確認」と正直に書く。例外(確認を取る): 元に戻せない削除、秘密の公開、所有者の認証・決済・実機操作が要るもの、利用者のシステム設定の変更。
+<strong>English</strong>: In every repository, <strong>verify what is unverified, do what is not yet done, and finish what is unfinished</strong> automatically, without asking. Even features that look rarely used, or work that means <strong>a large rewrite from scratch, are developed, tested and debugged to the end</strong> (no substituting another approach, no postponing). Method: research (English and Japanese search plus GitHub) -&gt; design -&gt; implement -&gt; verify on real devices or data -&gt; fix causes and retest on failure -&gt; update README, CLAUDE, PORTING and POLICY in Japanese and English -&gt; push. Write &quot;done&quot; only for what was measured, and say &quot;unverified&quot; honestly for the rest. Exceptions that still need confirmation: irreversible deletions, publishing secrets, anything needing the owner's authentication, payment or real-device actions, and changes to the user's system settings.</p>
+<h2>2026-12-02 再検証 / Re-verification (COBOL→Mojo)</h2>
+<p><strong>日本語</strong>: 最新の <code>main</code> から変換し直し(<code>cobol_py2mojo.py ... c2m_external.mojo</code>)、WSL(Ubuntu-24.04、Mojo 1.2)の <code>verify.sh</code> で <strong>20本(hello・calc・eval・eval2・comp3・features・search1・inspect2・fileio・merge1・sort1・sort2・misc・sql1〜sql7)すべて Python 出力と一致</strong>を実測(sql1〜7・misc も MATCH、Mojo の警告・エラーなし)。未一致は無し。SQL は純 Mojo(FFI の libsqlite3)、misc の CALL は Mojo 側の登録(<code>c2m_external.mojo</code>)。限界: CALL の戻り値は捨て、BY REFERENCE の書き戻しなし。
+<strong>English</strong>: Re-converted from the latest <code>main</code> and re-ran <code>verify.sh</code> in WSL (Ubuntu-24.04, Mojo 1.2): <strong>all 20 programs (including sql1-7 and misc) match the Python output</strong> (MATCH, no Mojo warnings or errors). No mismatches remain. SQL is pure Mojo (libsqlite3 over FFI); misc's CALL uses the Mojo-side registry (<code>c2m_external.mojo</code>). Limits: CALL return values are discarded and there is no BY REFERENCE write-back.</p>
+<h2>2026-12-10 Python→Mojo と FastAPI/RFastAPI 経路→Mojo の変換 / Python→Mojo and FastAPI/RFastAPI routes→Mojo</h2>
+<p><strong>日本語</strong>: <code>tools/py2mojo/</code> を追加(<code>tools/cobol2mojo</code> と同じ流儀: Python の <code>ast</code> で読み、対応外は <code>Unsupported</code> で TODO と報告し、黙って誤変換しない)。</p>
+<ul>
+<li><code>py2mojo.py</code>: 単純な Python(型注釈つき関数、if/elif/else、for(range・リスト・辞書のキー・<code>items()</code>)、while・break・continue、リスト(append・len・添字・添字代入)、辞書(リテラル・代入・<code>in</code>・<code>get</code>)、print、f-string、<code>str</code>/<code>int</code>/<code>abs</code>/<code>min</code>/<code>max</code>/<code>list()</code>/<code>dict()</code>、<code>upper</code>/<code>lower</code>)を Mojo へ。最上位の文は <code>def main() raises:</code> になる。Python の「同じリストを2つの名前で共有」(<code>ys = xs</code>)は Mojo ではコピーになり意味が変わるため、<strong>変換を拒否</strong>して <code>list(xs)</code> と書くよう促す。浮動小数・クラス・内包表記・try・リストの print は未対応(TODO)。</li>
+<li><code>fastapi2mojo.py</code>: FastAPI(または <code>from rfastapi import FastAPI</code> の RFastAPI)の <code>@app.get/post/put/delete/patch</code> の経路を、Mojo の関数と <code>handle(method, target) -&gt; &quot;STATUS BODY&quot;</code> に変換。経路の定数/<code>{param}</code> 部分、int/str の経路・クエリ引数(既定値あり/必須)、不正な int・必須欠落は 422、404 <code>{&quot;detail&quot;:&quot;Not Found&quot;}</code>、メソッド違いは 405、<code>raise HTTPException(status_code=N, detail=...)</code>、戻り値は int/str/bool/list[int]/list[str] の辞書を FastAPI の JSONResponse と同じ詰めた JSON で返す。<code>REQUESTS</code> の一覧が <code>main()</code> になる。要求本文・依存性・レスポンスモデル・ヘッダーは未対応。422 の本文(FastAPI の検証エラー詳細)は再現せず、状態コードだけ比べる。HTTP サーバーは作らない(新しい REST は作らない方針のため、経路処理だけを Mojo の関数にする)。</li>
+<li><strong>実測</strong>(WSL Ubuntu-24.04、Mojo 1.2.0、<code>bash tools/py2mojo/verify.sh</code>): <strong>basics・algos(素の Python、python3 と比較)、api_items(FastAPI)・api_rfastapi(RFastAPI の書き方。参照側は rfastapi 未導入のため FastAPI で実行)の4本すべて MATCH</strong>(Mojo の警告・エラーなし)。FastAPI 側の参照は本物の FastAPI 0.166.0 の TestClient(<code>/root/fa-venv</code>、mojo-venv とは別)。試験 <code>python tools/py2mojo/test_py2mojo.py</code>(Mojo 不要: 見本の再変換が <code>samples/*.mojo</code> と一致、対応外の拒否)6件成功。</li>
+<li>未確認: 生成した Mojo を RMojo 自身(<code>rmojo run</code>)で動かすこと(RMojo は <code>Dict</code>・<code>raises</code>・<code>^</code> 等の Mojo 構文を一部しか読まない)。
+<strong>English</strong>: Added <code>tools/py2mojo/</code> in the same style as <code>tools/cobol2mojo</code> (Python <code>ast</code>; anything unsupported raises <code>Unsupported</code> and is reported as TODO, never silently mis-converted).</li>
+<li><code>py2mojo.py</code>: simple Python (annotated functions, if/elif/else, for over range/list/dict keys/<code>items()</code>, while/break/continue, lists with append/len/index/index assignment, dicts with literals/assignment/<code>in</code>/<code>get</code>, print, f-strings, <code>str</code>/<code>int</code>/<code>abs</code>/<code>min</code>/<code>max</code>/<code>list()</code>/<code>dict()</code>, <code>upper</code>/<code>lower</code>) to Mojo; top-level statements become <code>def main() raises:</code>. Python aliasing (<code>ys = xs</code> sharing one list) would become a copy in Mojo, so it is <strong>refused</strong> with a hint to write <code>list(xs)</code>. Floats, classes, comprehensions, try and printing a list are TODO.</li>
+<li><code>fastapi2mojo.py</code>: converts the <code>@app.get/post/put/delete/patch</code> routes of a FastAPI app (or an RFastAPI app, <code>from rfastapi import FastAPI</code>) into Mojo functions plus <code>handle(method, target) -&gt; &quot;STATUS BODY&quot;</code>: literal and <code>{param}</code> segments, int/str path and query params (default or required), 422 for a bad int or a missing required param, 404 <code>{&quot;detail&quot;:&quot;Not Found&quot;}</code>, 405 when only the method differs, <code>raise HTTPException(status_code=N, detail=...)</code>, and dict returns of int/str/bool/list[int]/list[str] written as the same compact JSON as FastAPI's JSONResponse. The <code>REQUESTS</code> list becomes <code>main()</code>. Request bodies, dependencies, response models and headers are not supported. The 422 body (FastAPI's validation detail) is not reproduced; only the status is compared. No HTTP server is generated (no new REST): only the routing becomes Mojo functions.</li>
+<li><strong>Measured</strong> (WSL Ubuntu-24.04, Mojo 1.2.0, <code>bash tools/py2mojo/verify.sh</code>): <strong>all 4 samples MATCH: basics and algos (plain Python vs python3), api_items (FastAPI) and api_rfastapi (RFastAPI style; the reference runs it on FastAPI because rfastapi is not installed there)</strong>, with no Mojo warnings or errors. The FastAPI reference is the real FastAPI 0.166.0 TestClient (<code>/root/fa-venv</code>, separate from mojo-venv). Test <code>python tools/py2mojo/test_py2mojo.py</code> (no Mojo needed: re-conversion equals <code>samples/*.mojo</code>, unsupported input is refused): 6 passed.</li>
+<li>Unverified: running the generated Mojo with RMojo itself (<code>rmojo run</code>); RMojo reads only part of Mojo syntax (<code>Dict</code>, <code>raises</code>, <code>^</code> ...).</li>
+</ul>
+<h2>2026-12-10 追記: py2mojo に例外とリストの print / py2mojo: exceptions and printing lists</h2>
+<p><strong>日本語</strong>: <code>tools/py2mojo/py2mojo.py</code> に追加: <code>raise ValueError/RuntimeError/KeyError/Exception(&quot;…&quot;)</code> → <code>raise Error(…)</code>、<code>try</code> + 1つの <code>except:</code> / <code>except Exception [as e]:</code>(入れ子・再送出も可)、<code>list[int]</code>・<code>list[str]</code> の print(Python の repr と同じ <code>[1, 2]</code>・<code>['a', &quot;it's&quot;]</code>)。Mojo の例外は型が1つ(<code>Error</code>)なので、<code>except ValueError:</code> のような型別の受け、<code>finally</code>・<code>else</code>、複数の except は<strong>拒否</strong>(TODO)。<code>as e</code> の <code>e</code> は Python と同じく文字列ではなく、print・<code>str(e)</code>・f-string でだけ使える(<code>&quot;x&quot; + e</code> は拒否。見本を書く途中で Python 側が TypeError になることで気づいた)。<strong>実測</strong>(WSL Ubuntu-24.04、Mojo 1.2.0、<code>verify.sh</code>): 新しい見本 <code>errors</code> を含む <strong>5本すべて MATCH</strong>(basics・algos・errors・api_items・api_rfastapi、Mojo の警告・エラーなし)。<code>test_py2mojo.py</code> 7件成功。VPS(conoha)には RMojo の git クローンが無い(<code>/root/easy-web-intros/RMojo</code> は紹介ページの静的ファイルで git 管理外)ため、ff 反映の対象なし。
+<strong>English</strong>: <code>tools/py2mojo/py2mojo.py</code> now handles <code>raise ValueError/RuntimeError/KeyError/Exception(&quot;…&quot;)</code> → <code>raise Error(…)</code>, <code>try</code> with one <code>except:</code> / <code>except Exception [as e]:</code> (nesting and re-raising work), and printing <code>list[int]</code> / <code>list[str]</code> with Python's repr (<code>[1, 2]</code>, <code>['a', &quot;it's&quot;]</code>). Mojo has a single error type (<code>Error</code>), so typed handlers such as <code>except ValueError:</code>, <code>finally</code>, <code>else</code> and several handlers are <strong>refused</strong> (TODO). As in Python, <code>e</code> from <code>as e</code> is not a str: it is usable only through print, <code>str(e)</code> and f-strings (<code>&quot;x&quot; + e</code> is refused; found while writing the sample, where Python itself raised TypeError). <strong>Measured</strong> (WSL Ubuntu-24.04, Mojo 1.2.0, <code>verify.sh</code>): <strong>all 5 samples MATCH</strong> (basics, algos, the new errors, api_items, api_rfastapi; no Mojo warnings or errors). <code>test_py2mojo.py</code>: 7 passed. The VPS (conoha) has no git clone of RMojo (<code>/root/easy-web-intros/RMojo</code> holds static intro pages, not under git), so there was nothing to fast-forward.</p>
+<h2>2026-12-10 追記(2): py2mojo の浮動小数 / py2mojo: floats</h2>
+<p><strong>日本語</strong>: <code>float</code> を <code>Float64</code> に変換するようにした。四則演算・<code>/</code>(常に真の除算)・<code>//</code>・<code>%</code>(床除算・床剰余)、int との混在(int 側を <code>Float64(...)</code> に)、<code>int()</code>・<code>float()</code>(文字列は <code>atof</code>)・<code>round()</code>(1引数、どちらも偶数丸め、Python に合わせ <code>Int</code> を返す)・<code>abs</code>/<code>min</code>/<code>max</code>・f-string・比較に対応。<strong>実測</strong>: Mojo 1.2 の Float64 の print は Python の表記(<code>0.30000000000000004</code>・<code>1e+20</code>・<code>1e-05</code>・<code>1000000000000000.0</code>・<code>-0.0</code> など)と一致した。<strong>見本を書く途中で見つけた違い</strong>: Python の注釈は値を変えないため <code>big: float = 1</code> の <code>big</code> は int のまま(<code>10**25</code> が <code>10000000000000000000000000</code> と出る)。Mojo へ Float64 として訳すと <code>9.999999999999999e+24</code> になって一致しない。そこで「float と注釈した所(代入・引数・戻り値)に int を渡す」書き方は<strong>拒否</strong>し、<code>1.0</code> と書くよう促す。0 での割り算(Python は ZeroDivisionError、Mojo の Float64 は inf)は未対応で、見本では避けている。未使用のループ変数は Mojo の警告を避けて <code>_</code> にする。<strong>実測</strong>(WSL Ubuntu-24.04、Mojo 1.2.0、<code>verify.sh</code>): 新しい見本 <code>floats</code> を含む <strong>6本すべて MATCH</strong>(Mojo の警告・エラーなし)。<code>test_py2mojo.py</code> 7件成功。VPS の <code>/root/repository/RMojo</code> を ff で反映。
+<strong>English</strong>: <code>float</code> now maps to <code>Float64</code>: arithmetic, <code>/</code> (always true division), <code>//</code> and <code>%</code> (floor semantics), mixing with int (the int side becomes <code>Float64(...)</code>), <code>int()</code>, <code>float()</code> (<code>atof</code> for strings), one-argument <code>round()</code> (both round half to even; returns <code>Int</code> as Python does), <code>abs</code>/<code>min</code>/<code>max</code>, f-strings and comparisons. <strong>Measured</strong>: Mojo 1.2 prints Float64 exactly like Python (<code>0.30000000000000004</code>, <code>1e+20</code>, <code>1e-05</code>, <code>1000000000000000.0</code>, <code>-0.0</code> ...). <strong>A difference found while writing the sample</strong>: Python annotations convert nothing, so <code>big: float = 1</code> keeps an int (<code>10**25</code> prints as <code>10000000000000000000000000</code>), while a Float64 translation prints <code>9.999999999999999e+24</code>. Passing an int where <code>float</code> is annotated (assignment, argument, return) is therefore <strong>refused</strong>, with a hint to write <code>1.0</code>. Division by zero (ZeroDivisionError in Python, inf for Mojo Float64) is not handled; the samples avoid it. Unused loop variables become <code>_</code> to avoid Mojo warnings. <strong>Measured</strong> (WSL Ubuntu-24.04, Mojo 1.2.0, <code>verify.sh</code>): <strong>all 6 samples MATCH</strong>, including the new <code>floats</code> (no Mojo warnings or errors). <code>test_py2mojo.py</code>: 7 passed. The VPS clone <code>/root/repository/RMojo</code> was fast-forwarded.</p>
+<h2>2026-12-10 追記(3): 内包表記と、生成 Mojo を RMojo 自身で実行 / Comprehensions, and running the generated Mojo on RMojo itself</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: リスト・辞書の内包表記(<code>if</code> 条件・複数の <code>for</code> も可)を、代入の右辺全体に限り、空のコレクションとループに展開する。内包表記のループ変数が既存の名前と重なる場合は拒否(Python は外へ漏らさないため)。<code>d.items()</code> のループは <code>for k in d.keys(): var v = d[k]</code> に変えた(Mojo と RMojo の両方で動く形)。</li>
+<li>RMojo 本体: py2mojo の生成コードを <code>rmojo run</code> で動かせるようにした。<code>src/mojo_syntax.rs</code> に <code>List[T]([...])</code>、<code>t[byte=a:b]</code>、移動記号 <code>x^</code>、文字列中の <code>\&quot;</code> の扱いを追加。<code>src/lib.rs</code> に組み込みの <code>round</code>(偶数丸め)、<code>atol</code>/<code>atof</code>、文字列の <code>byte_length()</code>、リスト・辞書の <code>copy()</code> を追加。</li>
+<li><strong>実測</strong>: 実 Mojo(WSL Ubuntu-24.04、Mojo 1.2.0、<code>verify.sh</code>)で新しい見本 <code>comps</code> を含む <strong>7本すべて MATCH</strong>。<strong>同じ7本を RMojo(Windows、<code>python tools/py2mojo/verify_rmojo.py target/release/rmojo.exe</code>)でも MATCH</strong>(API の2本は本物の FastAPI の出力 <code>samples/api_*.expected</code> と比較)。既存の回帰: <code>tests/run.py</code> 差分0、<code>cargo test</code> 成功(12件+4件)、<code>test_py2mojo.py</code> 7件成功。</li>
+<li>注意: RMojo の <code>len(str)</code> は文字数、Mojo の <code>byte_length()</code> はバイト数で、非 ASCII 文字列では値が違う(見本は ASCII のみ)。
+<strong>English</strong>:</li>
+<li>py2mojo: list and dict comprehensions (with <code>if</code> filters and several <code>for</code> clauses) are expanded into an empty collection plus loops, only as the whole right-hand side of an assignment; a loop name that already exists is refused (Python does not leak it). <code>d.items()</code> loops now become <code>for k in d.keys(): var v = d[k]</code>, which runs on both Mojo and RMojo.</li>
+<li>RMojo itself: the generated code now runs with <code>rmojo run</code>. <code>src/mojo_syntax.rs</code> learned <code>List[T]([...])</code>, <code>t[byte=a:b]</code>, the transfer sigil <code>x^</code> and <code>\&quot;</code> inside strings; <code>src/lib.rs</code> gained the builtins <code>round</code> (ties to even), <code>atol</code>/<code>atof</code>, string <code>byte_length()</code> and list/dict <code>copy()</code>.</li>
+<li><strong>Measured</strong>: on real Mojo (WSL Ubuntu-24.04, Mojo 1.2.0, <code>verify.sh</code>) <strong>all 7 samples MATCH</strong>, including the new <code>comps</code>. <strong>The same 7 also MATCH on RMojo</strong> (Windows, <code>python tools/py2mojo/verify_rmojo.py target/release/rmojo.exe</code>; the two API samples are compared with the real FastAPI output saved as <code>samples/api_*.expected</code>). Regressions: <code>tests/run.py</code> 0 differences, <code>cargo test</code> passed (12 + 4), <code>test_py2mojo.py</code> 7 passed.</li>
+<li>Note: RMojo's <code>len(str)</code> counts characters while Mojo's <code>byte_length()</code> counts bytes; they differ for non-ASCII strings (the samples are ASCII only).</li>
+</ul>
+<h2>2026-12-10 追記(4): 0 除算と ASCII 以外の文字列 / Division by zero and non-ASCII strings</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>/</code>・<code>//</code>・<code>%</code>(と <code>/=</code>・<code>//=</code>・<code>%=</code>)で、割る数が 0 でない定数でないときは補助関数 <code>_nz</code>/<code>_nzf</code> を通し、0 なら Python と同じ文の <code>ZeroDivisionError</code> 相当(<code>raise Error(…)</code>)を出す(Mojo のままだと int は異常終了、Float64 は inf)。<strong>文言は Python の版で違う</strong>ことを実測: 3.12 は <code>integer division or modulo by zero</code>・<code>integer modulo by zero</code>・<code>float division by zero</code>・<code>float floor division by zero</code>・<code>float modulo</code>、3.14 はすべて <code>division by zero</code>。そこで変換器は<strong>変換に使った Python で実際に 0 除算して文言を取る</strong>。保存している <code>samples/*.mojo</code> は WSL の Python 3.12(<code>verify.sh</code> の基準と同じ)で作る。<code>test_py2mojo.py</code> のゴールデン比較は 3.12 の文言の Python でだけ行い、他の版では飛ばす(<code>verify_rmojo.py</code> は手元の Python で変換し直して比べる)。</li>
+<li>py2mojo: 文字列の <code>len()</code> と添字(負の添字も)を、Python と同じ<strong>文字(コードポイント)単位</strong>にした(<code>_ulen</code>・<code>_uat</code>、範囲外は <code>string index out of range</code>)。Mojo の <code>upper()</code> は <code>é</code>→<code>É</code> を含め Python と同じ結果だった。</li>
+<li>RMojo 本体: <code>s[byte=a:b]</code> を文字単位の切り出しではなく、新しい文字列メソッド <code>byte_slice(a, b)</code>・<code>byte_at(i)</code>(UTF-8 のバイト位置)に読み替えるようにした。<code>as_bytes()</code> も追加。</li>
+<li><strong>実測</strong>: 新しい見本 <code>unicode_div</code>(<code>héllo</code>・<code>日本語</code>・<code>naïve café</code>、int/float の 0 除算と <code>//=</code>)を含む <strong>8本すべて、実 Mojo(WSL Ubuntu-24.04、Mojo 1.2.0、Python 3.12 基準)と RMojo(Windows、Python 3.14 基準)の両方で MATCH</strong>。回帰: <code>tests/run.py</code> 差分0、<code>cargo test</code> 成功、<code>test_py2mojo.py</code> 7件成功(Windows の 3.14 ではゴールデン1件を飛ばす)。</li>
+<li>未対応: クラス→struct、POST の JSON 本文、本物の rfastapi を基準にした比較(WSL に rfastapi 未導入)。
+<strong>English</strong>:</li>
+<li>py2mojo: for <code>/</code>, <code>//</code>, <code>%</code> (and <code>/=</code>, <code>//=</code>, <code>%=</code>) whose divisor is not a non-zero literal, the divisor goes through <code>_nz</code>/<code>_nzf</code>, which raise <code>Error</code> with Python's ZeroDivisionError text (plain Mojo would crash for Int and give inf for Float64). <strong>Measured: the text depends on the Python version</strong>: 3.12 says <code>integer division or modulo by zero</code>, <code>integer modulo by zero</code>, <code>float division by zero</code>, <code>float floor division by zero</code>, <code>float modulo</code>; 3.14 says <code>division by zero</code> for all. The converter therefore <strong>divides by zero in the Python that runs it</strong> to get the text. The committed <code>samples/*.mojo</code> are generated with WSL's Python 3.12 (the same reference as <code>verify.sh</code>); the golden comparison in <code>test_py2mojo.py</code> runs only under a Python with the 3.12 texts and is skipped otherwise (<code>verify_rmojo.py</code> re-converts with the local Python).</li>
+<li>py2mojo: string <code>len()</code> and indexing (negative indexes too) now count <strong>code points</strong> as Python does (<code>_ulen</code>, <code>_uat</code>; out of range gives <code>string index out of range</code>). Mojo's <code>upper()</code> matched Python, including <code>é</code>→<code>É</code>.</li>
+<li>RMojo itself: <code>s[byte=a:b]</code> is now read as the new string methods <code>byte_slice(a, b)</code> / <code>byte_at(i)</code> (UTF-8 byte offsets) instead of a character slice; <code>as_bytes()</code> was added.</li>
+<li><strong>Measured</strong>: <strong>all 8 samples MATCH on both real Mojo (WSL Ubuntu-24.04, Mojo 1.2.0, Python 3.12 reference) and RMojo (Windows, Python 3.14 reference)</strong>, including the new <code>unicode_div</code> (<code>héllo</code>, <code>日本語</code>, <code>naïve café</code>, int/float division by zero and <code>//=</code>). Regressions: <code>tests/run.py</code> 0 differences, <code>cargo test</code> passed, <code>test_py2mojo.py</code> 7 passed (one golden test skipped under Windows Python 3.14).</li>
+<li>Not done: classes to structs, POST JSON bodies, comparison against the real rfastapi (not installed in WSL).</li>
+</ul>
+<h2>2026-12-10 追記(5): FastAPI/RFastAPI の POST 本文(JSON) / POST JSON bodies for FastAPI/RFastAPI routes</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: pydantic の <code>BaseModel</code>(int/str/bool の欄、定数の既定値可)1つで受ける JSON 本文に対応。各欄は Mojo の引数 <code>&lt;引数名&gt;__&lt;欄名&gt;</code> になり、処理本体の <code>item.name</code> もそれに読み替える。経路側では本文の JSON を自前の小さな解析(<code>_jfield</code>: 最上位のオブジェクトだけ、入れ子・配列は読み飛ばし、同じキーは後勝ち)で読み、必須欄の欠落・型違い・壊れた JSON・オブジェクト以外は 422。int は JSON の整数と引用符つきの整数(pydantic の lax モードと同じ)を受け、str は JSON 文字列だけ、bool は true/false だけ。知らないキーは無視。<code>REQUESTS</code> の3つ目に本文を書く。</li>
+<li>非 ASCII を含む JSON の書き出し(<code>_js</code>)と文字列の取り出し(<code>_junq</code>)をバイト列で走査する形に直した(1バイトずつ切ると Mojo が「コードポイントの境界でない」で停止したため)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_body</code>(16要求: 既定値、余分なキーと入れ子、<code>&quot;45&quot;</code> の int、400、欠落・型違い・壊れた JSON・配列で 422、<code>\&quot;</code> と <code>\\</code> を含む文字列、<code>café 日本</code>、405、経路引数とクエリと本文の併用、<code>{}</code>)が、本物の FastAPI 0.166.0 の TestClient の出力と<strong>実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致</strong>。全見本9本が両方で MATCH。<code>test_py2mojo.py</code> 8件成功(WSL の 3.12 は全件、Windows の 3.14 はゴールデン1件を飛ばす)。RMojo 本体は変更なし。</li>
+<li>未対応: float の欄・入れ子のモデル・複数の本文モデル、本文の文字列内の <code>\uXXXX</code>、クラス→struct、本物の rfastapi を基準にした比較。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: JSON request bodies bound to one pydantic <code>BaseModel</code> (int/str/bool fields, literal defaults allowed). Each field becomes a Mojo argument <code>&lt;param&gt;__&lt;field&gt;</code>, and <code>item.name</code> in the handler body is read as that argument. The router reads the body with a small built-in JSON scan (<code>_jfield</code>: top-level object only, nested values and arrays are skipped, the last duplicate key wins) and returns 422 for a missing required field, a wrong type, malformed JSON or a non-object. int accepts a JSON integer or a quoted integer (as pydantic's lax mode does), str only a JSON string, bool only true/false; unknown keys are ignored. The body is the third item of a <code>REQUESTS</code> entry.</li>
+<li>JSON writing (<code>_js</code>) and string extraction (<code>_junq</code>) now scan bytes and cut only at ASCII escapes (slicing one byte at a time made Mojo stop with &quot;not a codepoint boundary&quot; on non-ASCII text).</li>
+<li><strong>Measured</strong>: the new sample <code>api_body</code> (16 requests: defaults, extra keys with nesting, <code>&quot;45&quot;</code> for an int, 400, 422 for missing/wrong-type/malformed/array bodies, strings with <code>\&quot;</code> and <code>\\</code>, <code>café 日本</code>, 405, path+query+body together, <code>{}</code>) <strong>matches the real FastAPI 0.166.0 TestClient on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. All 9 samples MATCH on both. <code>test_py2mojo.py</code>: 8 passed (all under WSL Python 3.12; one golden test skipped under Windows Python 3.14). RMojo itself is unchanged.</li>
+<li>Not done: float fields, nested models, several body models, <code>\uXXXX</code> inside body strings, classes to structs, comparison against the real rfastapi.</li>
+</ul>
+<h2>2026-12-10 追記(6): クラス → struct / Classes to structs</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: 基底クラス・デコレーターのない素のクラスを Mojo の <code>struct</code> に変換する。欄は <code>__init__</code> の最上位の <code>self.x = …</code>(注釈つき <code>self.xs: list[int] = []</code> も可)から型を決めて <code>var x: T</code> にし、<code>__init__</code> は <code>def __init__(out self, …) raises:</code>、<code>self</code> を書き換えるメソッド(欄への代入・<code>+=</code>・添字代入・<code>self.xs.append</code>、またはそれを呼ぶメソッド)は <code>mut self</code>、それ以外は <code>self</code>。欄の読み書き・メソッド呼び出し・コンストラクター呼び出しに対応。</li>
+<li><strong>設計上の制限(意味を守るため拒否)</strong>: Python のオブジェクトは参照、Mojo の struct は値なので、インスタンスは1つのローカル変数の中だけで使う。別名(<code>q = p</code>)、比較(<code>==</code> は同一性か値か)、print、リスト・辞書への格納、関数の引数や戻り値にすること、リスト・辞書の欄の別名(<code>ys = obj.xs</code>)は<strong>拒否</strong>。継承・<code>__str__</code> などの特殊メソッドも拒否。</li>
+<li><strong>実測</strong>: 新しい見本 <code>classes</code>(Counter: 欄・リストの欄・<code>mut</code> の連鎖、Account: float の欄・辞書の欄・例外・0 除算)が<strong>実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で Python と一致</strong>(RMojo 本体は変更なし)。全見本10本が両方で MATCH。<code>test_py2mojo.py</code> 9件成功(拒否の試験を追加。Windows の 3.14 ではゴールデン1件を飛ばす)。</li>
+<li>未対応: インスタンスを引数・戻り値・コレクションで扱う形(参照の扱いの設計が要る)、継承、特殊メソッド、本物の rfastapi を基準にした比較。
+<strong>English</strong>:</li>
+<li>py2mojo: plain classes (no bases, no decorators) become Mojo <code>struct</code>s. Field types come from the top-level <code>self.x = …</code> statements of <code>__init__</code> (annotated <code>self.xs: list[int] = []</code> works too) and become <code>var x: T</code>; <code>__init__</code> becomes <code>def __init__(out self, …) raises:</code>; methods that change <code>self</code> (field assignment, <code>+=</code>, index assignment, <code>self.xs.append</code>, or calling such a method) take <code>mut self</code>, the others <code>self</code>. Field reads/writes, method calls and constructor calls are supported.</li>
+<li><strong>Design limits (refused to keep the meaning)</strong>: Python objects are references and Mojo structs are values, so an instance may only live in one local variable. Aliasing (<code>q = p</code>), comparing (<code>==</code>: identity or value?), printing, storing an instance in a list/dict, passing or returning it, and aliasing a list/dict field (<code>ys = obj.xs</code>) are <strong>refused</strong>, as are inheritance and special methods such as <code>__str__</code>.</li>
+<li><strong>Measured</strong>: the new sample <code>classes</code> (Counter: fields, a list field, chained <code>mut</code>; Account: a float field, a dict field, exceptions, division by zero) <strong>matches Python on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong> (RMojo itself unchanged). All 10 samples MATCH on both. <code>test_py2mojo.py</code>: 9 passed (refusal tests added; one golden test skipped under Windows Python 3.14).</li>
+<li>Not done: instances as arguments, return values or collection items (needs a design for references), inheritance, special methods, comparison against the real rfastapi.</li>
+</ul>
+<h2>2026-12-10 追記(7): Web・GitHub 調査 / Web and GitHub research</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>出典と取り入れた点:
+<ul>
+<li>Mojo v0.26.2 の変更記録 https://mojolang.org/releases/v0.26.2/ : <code>def</code> は暗黙に例外を投げなくなり、投げるなら <code>raises</code> が要る。→ py2mojo は例外の可能性がある関数・<code>main</code> に <code>raises</code> を明示する現行の方式を維持(正しいことを確認)。</li>
+<li>Mojo v1.0.0b2 https://mojolang.org/releases/v1.0.0b2/ : 旧 <code>fn</code> はコンパイルエラー。→ 生成コードに <code>fn</code> を使わない方針を維持。</li>
+<li>Mojo 1.2(パターンマッチ・<code>if case</code>/<code>while case</code>・リストの分解。二次情報: https://linuxiac.com/?p=221755 、公式 https://docs.modular.com/mojo/changelog ): 生成コードでは使わない(RMojo の構文読み替えが未対応で、両方で動く形を優先)。今後タプル展開の変換に使えるか要検討。</li>
+<li>先行事例 msaelices/py2mojo https://github.com/msaelices/py2mojo (MIT、最終更新 2024-05): ast で一部だけ置き換え「残りは Mojo が Python の上位集合なので有効」とする方式。→ 現在の Mojo は上位集合ではない(上記の <code>raises</code>・<code>fn</code> 廃止)ため、<strong>本ツールは対応外を拒否して TODO にする方式を維持</strong>。コードは参照のみで写していない。</li>
+<li>py2many https://github.com/py2many/py2many (多言語向け ast 変換、Mojo 出力あり): 型推論の層を持つ設計。→ 本ツールは型注釈必須で推論しない(誤変換を避けるため)ことを再確認。コードは写していない。</li>
+</ul>
+</li>
+<li>既知の落とし穴(本ツールで実測して対処済み): 参照と値の違い(別名・クラス)、注釈が値を変えない、0 除算の文言の版差、文字列のバイト/文字数。
+<strong>English</strong>:</li>
+<li>Sources and what was taken:
+<ul>
+<li>Mojo v0.26.2 notes https://mojolang.org/releases/v0.26.2/ : <code>def</code> no longer raises implicitly; raising needs <code>raises</code>. → py2mojo keeps writing <code>raises</code> explicitly (confirmed correct).</li>
+<li>Mojo v1.0.0b2 https://mojolang.org/releases/v1.0.0b2/ : the legacy <code>fn</code> is a compile error. → generated code never uses <code>fn</code>.</li>
+<li>Mojo 1.2 (pattern matching, <code>if case</code>/<code>while case</code>, list destructuring; secondary source https://linuxiac.com/?p=221755 , official https://docs.modular.com/mojo/changelog ): not used in generated code (RMojo's syntax mapping lacks it; output must run on both). May help tuple unpacking later.</li>
+<li>Prior art msaelices/py2mojo https://github.com/msaelices/py2mojo (MIT, last push 2024-05): replaces parts via ast and assumes &quot;the rest is valid because Mojo is a Python superset&quot;. → current Mojo is not a superset (<code>raises</code>, no <code>fn</code>), so <strong>this tool keeps refusing anything unsupported as TODO</strong>. Code was only read, not copied.</li>
+<li>py2many https://github.com/py2many/py2many (multi-language ast transpiler with a Mojo backend): has a type-inference layer. → this tool requires annotations and infers nothing, to avoid mis-conversion. No code copied.</li>
+</ul>
+</li>
+<li>Known pitfalls (measured and handled here): references vs values (aliasing, classes), annotations convert nothing, version-dependent ZeroDivisionError texts, byte vs code-point string length.</li>
+</ul>
+<h2>2026-12-10 追記(8): 本物の RFastAPI を基準にした比較 / Comparison against the real RFastAPI</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><strong>わかったこと</strong>: 本物の rfastapi(<code>F:\RFastAPI</code>、0.2.6)には <code>FastAPI</code> クラスが無い。使い方は「素の FastAPI アプリを作り、最後に <code>rfastapi.accelerate(app)</code>」で、ルート探索の候補の絞り込みだけを置き換え、応答は FastAPI のまま(RFastAPI 側の等価性試験で保証、8ルート未満では何もしない)。これまでの見本 <code>api_rfastapi</code> の <code>from rfastapi import FastAPI</code> は実在しない書き方だった。</li>
+<li>対応: 見本 <code>api_rfastapi</code> を本物の書き方(<code>import rfastapi</code>・<code>from fastapi import …</code>・最後に <code>rfastapi.accelerate(app)</code>、8ルート・17要求)に直した。<code>fastapi2mojo.py</code> は <code>import rfastapi</code> と <code>rfastapi.accelerate(app)</code> の文を受け付ける(経路の結果を変えないため読み飛ばす)。旧い書き方も読める。</li>
+<li>基準の実行: <code>F:\RFastAPI</code> の <code>python/</code>・<code>c/</code>・<code>setup_cext.py</code> だけを WSL の <code>/root/rfa</code> に写して C 拡張 <code>rfastapi_cext</code> をビルドし(元フォルダーは変更なし。WSL の <code>/tmp</code> は再起動で消えるため <code>/root</code> に置く)、<code>verify.sh</code> が <code>PYTHONPATH=/root/rfa/python</code>(<code>RFASTAPI_PY</code> で変更可)で TestClient を動かす。<code>ref_fastapi.py</code> は使われた実装(<code>backend: cext</code>)と、実際に加速されたこと(<code>accelerated: True</code>)を stderr に出す。</li>
+<li><strong>実測</strong>: 本物の rfastapi(cext で加速済み)の出力と、変換後の Mojo の出力が<strong>実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致</strong>。全10見本が両方で MATCH、<code>test_py2mojo.py</code> は WSL 3.12 で全件・Windows 3.14 で9件成功(ゴールデン1件を飛ばす)。</li>
+<li>調査: lightbug_http(Mojo の HTTP ライブラリ)はミラーの記載では 2026-05-12 にアーカイブ(公式では未確認)、経路処理は対象外で別プロジェクト lightbug_api(FastAPI 風、現況不明)に分かれていた。出典 https://github.com/Lightbug-HQ/lightbug_http 、https://gh.r-mj.com/Lightbug-HQ/lightbug_api 。→ 採否: 外部の Mojo HTTP ライブラリには依存せず、経路処理だけを Mojo の関数にする今の設計を維持(新しい REST を作らない方針とも合う)。
+<strong>English</strong>:</li>
+<li><strong>Finding</strong>: the real rfastapi (<code>F:\RFastAPI</code>, 0.2.6) has no <code>FastAPI</code> class. It is used as &quot;build a plain FastAPI app, then call <code>rfastapi.accelerate(app)</code>&quot;, which only replaces the narrowing of route candidates while responses stay FastAPI's (guaranteed by RFastAPI's equivalence tests; it does nothing below 8 routes). The old sample's <code>from rfastapi import FastAPI</code> was a shape that does not exist.</li>
+<li>Change: the <code>api_rfastapi</code> sample now uses the real shape (<code>import rfastapi</code>, <code>from fastapi import …</code>, <code>rfastapi.accelerate(app)</code> at the end; 8 routes, 17 requests). <code>fastapi2mojo.py</code> accepts <code>import rfastapi</code> and the <code>rfastapi.accelerate(app)</code> statement and skips them (routing results do not change). The old shape is still read.</li>
+<li>Reference run: only <code>python/</code>, <code>c/</code> and <code>setup_cext.py</code> of <code>F:\RFastAPI</code> are copied to WSL <code>/root/rfa</code> and the C extension <code>rfastapi_cext</code> is built there (the source folder is untouched; WSL <code>/tmp</code> is wiped on restart, hence <code>/root</code>). <code>verify.sh</code> runs TestClient with <code>PYTHONPATH=/root/rfa/python</code> (override with <code>RFASTAPI_PY</code>). <code>ref_fastapi.py</code> prints the backend in use (<code>backend: cext</code>) and that the app really was accelerated (<code>accelerated: True</code>) to stderr.</li>
+<li><strong>Measured</strong>: the output of the real rfastapi (accelerated through cext) <strong>matches the converted Mojo on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. All 10 samples MATCH on both; <code>test_py2mojo.py</code> passes fully under WSL 3.12 and 9 under Windows 3.14 (one golden test skipped).</li>
+<li>Research: according to a mirror, lightbug_http (a Mojo HTTP library) was archived on 2026-05-12 (not confirmed officially); routing was out of its scope and lived in a separate FastAPI-style project, lightbug_api (current status unknown). Sources: https://github.com/Lightbug-HQ/lightbug_http , https://gh.r-mj.com/Lightbug-HQ/lightbug_api . → Decision: depend on no external Mojo HTTP library and keep turning only the routing into Mojo functions (also in line with building no new REST).</li>
+</ul>
+<h2>2026-12-10 追記(9): 本文モデルの float 欄 / float fields in body models</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: <code>BaseModel</code> の欄に <code>float</code> を追加(既定値は float の定数だけ。<code>x: float = 1</code> は pydantic が既定値を検証せず int のまま残るため<strong>拒否</strong>)。JSON の数値(整数も可、<code>3</code> は <code>3.0</code> になる)と、引用符つきの数値(pydantic の lax モード)を受ける。数値の形は JSON の文法(<code>-?数字(.数字)?([eE][+-]?数字)?</code>、補助関数 <code>_is_num</code>)に限り、<code>1.</code>・<code>&quot;abc&quot;</code>・配列・<code>null</code>・欠落は 422。戻り値の float は FastAPI の JSON と同じ表記(<code>0.15000000000000002</code>・<code>1e+20</code>・<code>2.5e-05</code>・<code>-0.0</code>)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_float</code>(14要求: 整数→float、<code>1e20</code>・<code>2.5E-5</code>、<code>&quot;7.25&quot;</code>、<code>-0.0</code>、400、422 の各種)が本物の FastAPI 0.166.0 の出力と<strong>実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致</strong>。全11見本が両方で MATCH。<code>test_py2mojo.py</code> は WSL 3.12 で全9件、Windows 3.14 で8件成功(ゴールデン1件を飛ばす)。</li>
+<li>未対応: 引用符つきの数値のうち JSON 文法から外れる形(前後の空白・<code>&quot;inf&quot;</code>・<code>&quot;1_0&quot;</code> など。pydantic は一部受ける)、<code>inf</code>/<code>nan</code> の応答、入れ子のモデル・リストの欄、本文の <code>\uXXXX</code>。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: <code>BaseModel</code> fields may now be <code>float</code> (defaults only as float literals; <code>x: float = 1</code> is <strong>refused</strong> because pydantic does not validate defaults and the value would stay an int). A JSON number (integers too: <code>3</code> becomes <code>3.0</code>) or a quoted number (pydantic lax mode) is accepted; the number must follow the JSON grammar (<code>-?digits(.digits)?([eE][+-]?digits)?</code>, helper <code>_is_num</code>), and <code>1.</code>, <code>&quot;abc&quot;</code>, arrays, <code>null</code> and a missing field give 422. Returned floats use FastAPI's JSON spelling (<code>0.15000000000000002</code>, <code>1e+20</code>, <code>2.5e-05</code>, <code>-0.0</code>).</li>
+<li><strong>Measured</strong>: the new sample <code>api_float</code> (14 requests: int to float, <code>1e20</code>, <code>2.5E-5</code>, <code>&quot;7.25&quot;</code>, <code>-0.0</code>, 400 and several 422s) <strong>matches the real FastAPI 0.166.0 output on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. All 11 samples MATCH on both. <code>test_py2mojo.py</code>: all 9 under WSL 3.12, 8 under Windows 3.14 (one golden test skipped).</li>
+<li>Not done: quoted numbers outside the JSON grammar (surrounding spaces, <code>&quot;inf&quot;</code>, <code>&quot;1_0&quot;</code> ...; pydantic accepts some), <code>inf</code>/<code>nan</code> in responses, nested models and list fields, <code>\uXXXX</code> in bodies.</li>
+</ul>
+<h2>2026-12-11 追記(10): 本文の JSON エスケープ(<code>\uXXXX</code> など) / JSON escapes in bodies (<code>\uXXXX</code> and others)</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: 本文の文字列で JSON の全エスケープ(<code>\&quot; \\ \/ \b \f \n \r \t \uXXXX</code>)を読むようにした。<code>\uXXXX</code> はサロゲートの対(<code>😀</code> → 😀)を1文字にまとめる。不正なエスケープ(<code>\x41</code>・<code>\u12G4</code>・桁不足)と文字列中の生の制御文字(タブなど)は Python の <code>json</code>(strict)と同じく壊れた JSON として 422。対になっていないサロゲートは Mojo 側で例外にする(FastAPI 側も応答を UTF-8 にできず失敗するため、見本では使わない)。</li>
+<li>応答の JSON の書き出し(<code>_js</code>)も Python の <code>json.dumps</code> に合わせた: <code>\b</code>・<code>\f</code>、その他の制御文字は <code>\u00XX</code>(小文字の16進)。DEL(0x7f)はそのまま。</li>
+<li>生成コード: クエリ引数を使う経路が無いとき、使わない変数 <code>qs</code> を出さない(Mojo の警告を避けるため。見本を書く途中で <code>verify.sh</code> が警告で DIFF にして気づいた)。</li>
+<li>RMojo 本体: 組み込みの <code>chr</code>(コードポイント → 1文字)を追加(<code>src/lib.rs</code>)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_escapes</code>(12要求: <code>café</code>、<code>日本語</code>、サロゲート対の絵文字、<code>\/</code>、<code>\b \f \u0000 \u001b</code>、DEL、不正なエスケープ3種、生のタブ)が本物の FastAPI 0.166.0 と<strong>実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致</strong>。全12見本が両方で MATCH。回帰: <code>tests/run.py</code> 差分0、<code>cargo test</code> 成功(12件+4件)、<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功(ゴールデン1件を飛ばす)。</li>
+<li>未対応: 入れ子のモデル・リストの欄、インスタンスを引数・戻り値で扱う形。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: body strings now read every JSON escape (<code>\&quot; \\ \/ \b \f \n \r \t \uXXXX</code>); <code>\uXXXX</code> joins surrogate pairs into one character (<code>😀</code> → 😀). Invalid escapes (<code>\x41</code>, <code>\u12G4</code>, too few digits) and raw control characters inside a string (such as a tab) are malformed JSON and give 422, as Python's strict <code>json</code> does. A lone surrogate raises on the Mojo side (FastAPI cannot encode the response as UTF-8 either, so the sample avoids it).</li>
+<li>JSON writing (<code>_js</code>) now follows Python's <code>json.dumps</code>: <code>\b</code>, <code>\f</code>, and <code>\u00XX</code> (lowercase hex) for other control characters; DEL (0x7f) is left as is.</li>
+<li>Generated code: the unused variable <code>qs</code> is no longer emitted when no route has query parameters (it caused a Mojo warning, which <code>verify.sh</code> reported as a DIFF while the sample was being written).</li>
+<li>RMojo itself: added the builtin <code>chr</code> (code point → one-character string) in <code>src/lib.rs</code>.</li>
+<li><strong>Measured</strong>: the new sample <code>api_escapes</code> (12 requests: <code>café</code>, <code>日本語</code>, an emoji from a surrogate pair, <code>\/</code>, <code>\b \f \u0000 \u001b</code>, DEL, three invalid escapes, a raw tab) <strong>matches the real FastAPI 0.166.0 on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. All 12 samples MATCH on both. Regressions: <code>tests/run.py</code> 0 differences, <code>cargo test</code> passed (12 + 4), <code>test_py2mojo.py</code> all 9 under WSL 3.12 and 8 under Windows 3.14 (one golden test skipped).</li>
+<li>Not done: nested models and list fields, instances as arguments and return values.</li>
+</ul>
+<h2>2026-12-11 追記(11): 入れ子のモデルと pydantic lax モードの数値 / Nested models and pydantic lax-mode numbers</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: 本文モデルの欄に別の <code>BaseModel</code> を書ける(何段でも)。欄は <code>&lt;引数&gt;__&lt;欄&gt;__&lt;子の欄&gt;</code> に平らにし、処理本体の <code>user.home.geo.lat</code> もそれに読み替える。JSON は段ごとに <code>_jfield</code> で取り出し、子のモデルが欠落・<code>null</code>・オブジェクト以外・壊れた JSON なら 422。子のモデルを丸ごと使う(<code>b.g</code> を返す等)・子のモデルの既定値・<code>__</code> を含む欄名は<strong>拒否</strong>。</li>
+<li><strong>調査と実測で見つけた食い違いを修正</strong>: pydantic の変換表(出典 https://pydantic.dev/docs/validation/latest/concepts/conversion_table/ )を読み、WSL の pydantic で実際に確かめたところ、lax モードの int 欄は <code>3.0</code>・<code>&quot;3.0&quot;</code>・<code>1e2</code>・<code>&quot; 4 &quot;</code>・<code>&quot;1_0&quot;</code>・<code>true</code> を受け、float 欄は <code>true</code>・<code>&quot; 2.5 &quot;</code>・<code>&quot;1_0.5&quot;</code> を受ける(<code>2.5</code> の int・<code>&quot;1__0&quot;</code> は拒否)。これまでの変換はこれらを 422 にしていたため、補助関数 <code>_lax_num</code> で同じ規則にした(前後の空白、数字の間だけの <code>_</code>、int は整数値の float、true/false は 1/0)。採否: 変換表の規則のうち、実測で確かめた形だけを採用。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_nested</code>(3段の入れ子、13要求)と、lax の10要求を足した <code>api_float</code> が本物の FastAPI 0.166.0 と<strong>実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致</strong>。全13見本が両方で MATCH。<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功(ゴールデン1件を飛ばす。入れ子の拒否の試験を追加)。RMojo 本体は変更なし。</li>
+<li>未対応: 引用符つきの <code>&quot;inf&quot;</code>・<code>&quot;nan&quot;</code>(pydantic は受ける)、2^53 を超える整数値の float を int 欄へ(境界は未確認のため 422)、リストの欄、インスタンスを引数・戻り値で扱う形。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: a body model field may be another <code>BaseModel</code>, at any depth. Fields are flattened into <code>&lt;param&gt;__&lt;field&gt;__&lt;subfield&gt;</code>, and <code>user.home.geo.lat</code> in the handler is read as that argument. The JSON is taken level by level with <code>_jfield</code>; a nested model that is missing, <code>null</code>, not an object or malformed gives 422. Using a nested model as a whole (returning <code>b.g</code>, ...), defaults for nested models and field names containing <code>__</code> are <strong>refused</strong>.</li>
+<li><strong>A mismatch found by research and measurement, now fixed</strong>: reading pydantic's conversion table (source https://pydantic.dev/docs/validation/latest/concepts/conversion_table/ ) and checking pydantic in WSL showed that, in lax mode, an int field accepts <code>3.0</code>, <code>&quot;3.0&quot;</code>, <code>1e2</code>, <code>&quot; 4 &quot;</code>, <code>&quot;1_0&quot;</code> and <code>true</code>, and a float field accepts <code>true</code>, <code>&quot; 2.5 &quot;</code> and <code>&quot;1_0.5&quot;</code> (<code>2.5</code> for an int and <code>&quot;1__0&quot;</code> are rejected). The converter used to answer 422 for these; the helper <code>_lax_num</code> now follows the same rules (surrounding spaces, <code>_</code> only between digits, whole-valued floats for int, true/false as 1/0). Decision: only the forms of the table that were measured are adopted.</li>
+<li><strong>Measured</strong>: the new sample <code>api_nested</code> (three levels of nesting, 13 requests) and <code>api_float</code> with 10 more lax requests <strong>match the real FastAPI 0.166.0 on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. All 13 samples MATCH on both. <code>test_py2mojo.py</code>: all 9 under WSL 3.12 and 8 under Windows 3.14 (one golden test skipped; refusal tests for nesting added). RMojo itself is unchanged.</li>
+<li>Not done: quoted <code>&quot;inf&quot;</code>/<code>&quot;nan&quot;</code> (pydantic accepts them), whole-valued floats above 2^53 for an int field (the exact limit is unverified, so 422), list fields, instances as arguments and return values.</li>
+</ul>
+<h2>2026-12-11 追記(12): インスタンスを関数の引数・戻り値に / Instances as function arguments and return values</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>調査(出典 https://mojolang.org/docs/manual/values/ownership/ 、https://docs.modular.com/mojo/manual/values/ownership ): Mojo の引数は既定で読み取り専用の参照、<code>mut</code> は呼び出し元の値そのものへの書き込み可能な参照(変更が呼び出し元に見える)、<code>var</code> は所有権の受け取り。同じ値を <code>mut</code> と読み取りに同時に渡すのは排他性の規則で拒否される。→ 採否: Python の「参照渡し」は、**callee が変える引数を <code>mut</code>、変えない引数を既定(読み取り参照)**にすれば意味が一致すると判断して採用。<code>var</code>(コピー/移動)は Python の意味と違うので使わない。</li>
+<li>py2mojo: クラスを型注釈に使えるようにした(<code>def f(s: Stack)</code>、<code>-&gt; Stack</code>)。callee が欄への代入・欄の <code>.append</code>・<code>mut</code> メソッド・別の関数の <code>mut</code> 引数への受け渡しで引数を変えるなら <code>mut s: Stack</code>(関数をまたいで不動点で判定)。新しいインスタンスやローカル変数を返すのは可(<code>return st^</code> / <code>return Point(...)</code>)。</li>
+<li><strong>拒否(意味が変わる/Mojo が受け付けない)</strong>: 引数をそのまま返す(呼び出し元の物の別名になる)、引数への再代入、同じ物を1回の呼び出しで2つの引数に渡す、一時オブジェクトを <code>mut</code> 引数へ渡す、メソッドの引数にインスタンスを取る、別名・比較・print・コレクションへの格納(従来どおり)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>objects</code>(Stack/Point、<code>mut</code> の連鎖、読み取り専用の借用、関数で作って返す、再代入、例外)が <strong>実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で Python と一致</strong>(RMojo 本体は変更なし)。全14見本が両方で MATCH。<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功(ゴールデン1件を飛ばす。生成形と拒否の試験を追加)。</li>
+<li>未対応: メソッドの引数のインスタンス、インスタンスを欄・リスト・辞書に持つこと、継承・特殊メソッド。
+<strong>English</strong>:</li>
+<li>Research (sources https://mojolang.org/docs/manual/values/ownership/ , https://docs.modular.com/mojo/manual/values/ownership ): Mojo arguments default to an immutable reference; <code>mut</code> is a writable reference to the caller's own value (changes are visible to the caller); <code>var</code> takes ownership. Passing one value both as <code>mut</code> and read-only is rejected by the exclusivity rule. → Decision: Python's pass-by-reference keeps its meaning when <strong>arguments the callee changes become <code>mut</code> and the others stay default (read-only references)</strong>; <code>var</code> (copy/move) differs from Python and is not used.</li>
+<li>py2mojo: classes may now be used in annotations (<code>def f(s: Stack)</code>, <code>-&gt; Stack</code>). If the callee changes the argument (field assignment, <code>.append</code> on a field, a <code>mut</code> method, or passing it on to another function's <code>mut</code> parameter, resolved as a fixpoint across functions), it becomes <code>mut s: Stack</code>. Returning a new instance or a local variable is allowed (<code>return st^</code> / <code>return Point(...)</code>).</li>
+<li><strong>Refused (meaning would change, or Mojo rejects it)</strong>: returning a parameter (it would alias the caller's object), rebinding a parameter, passing one object to two arguments of one call, passing a temporary to a <code>mut</code> parameter, instances as method arguments, and, as before, aliasing, comparing, printing and storing instances in collections.</li>
+<li><strong>Measured</strong>: the new sample <code>objects</code> (Stack/Point, chained <code>mut</code>, read-only borrows, build-and-return, rebinding a variable to a new result, exceptions) <strong>matches Python on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong> (RMojo itself unchanged). All 14 samples MATCH on both. <code>test_py2mojo.py</code>: all 9 under WSL 3.12 and 8 under Windows 3.14 (one golden test skipped; tests for the generated shape and the refusals added).</li>
+<li>Not done: instances as method arguments, instances held in fields, lists or dicts, inheritance and special methods.</li>
+</ul>
+<h2>2026-12-11 追記(13): 本文モデルのリストの欄 / List fields in body models</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: 本文モデルの欄に <code>list[int]</code>・<code>list[str]</code> を使える。JSON の配列だけを受け(<code>null</code>・数値・文字列・オブジェクト・末尾のカンマ・欠落は 422)、各要素は単独の欄と同じ規則(int は lax モードの <code>1.0</code>・<code>&quot;2&quot;</code>・<code>&quot; 3 &quot;</code>・<code>true</code>・<code>&quot;1_0&quot;</code> を受け <code>1.5</code> は拒否、str は JSON 文字列だけで <code>\uXXXX</code> も読む)。新しい補助関数 <code>_jitems</code> が配列の要素を取り出す。処理本体ではループ・<code>len</code>・JSON での返却に使え、<code>ys = b.nums</code> のような別名は拒否(Python は共有、Mojo はコピーになるため)。リストの欄の既定値、<code>list[float]</code> は未対応(拒否)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_lists</code>(14要求)が本物の FastAPI 0.166.0 と<strong>実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致</strong>。全15見本が両方で MATCH。<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功(ゴールデン1件を飛ばす)。RMojo 本体は変更なし。</li>
+<li>未対応: <code>list[float]</code>・リストの欄の既定値・リストの欄の書き換え、引用符つきの <code>&quot;inf&quot;</code>/<code>&quot;nan&quot;</code>、インスタンスを欄・リストに持つ形。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: body model fields may be <code>list[int]</code> or <code>list[str]</code>. Only a JSON array is accepted (<code>null</code>, a number, a string, an object, a trailing comma or a missing field give 422), and every item follows the rules of a single field (int takes the lax-mode <code>1.0</code>, <code>&quot;2&quot;</code>, <code>&quot; 3 &quot;</code>, <code>true</code> and <code>&quot;1_0&quot;</code> and rejects <code>1.5</code>; str takes only JSON strings, <code>\uXXXX</code> included). The new helper <code>_jitems</code> splits the array. Handlers may loop over the field, take <code>len</code> and return it as JSON; aliasing such as <code>ys = b.nums</code> is refused (Python shares the list, Mojo would copy it). Defaults for list fields and <code>list[float]</code> are not supported (refused).</li>
+<li><strong>Measured</strong>: the new sample <code>api_lists</code> (14 requests) <strong>matches the real FastAPI 0.166.0 on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. All 15 samples MATCH on both. <code>test_py2mojo.py</code>: all 9 under WSL 3.12 and 8 under Windows 3.14 (one golden test skipped). RMojo itself is unchanged.</li>
+<li>Not done: <code>list[float]</code>, defaults for list fields and changing a list field, quoted <code>&quot;inf&quot;</code>/<code>&quot;nan&quot;</code>, instances held in fields or lists.</li>
+</ul>
+<h2>2026-12-11 追記(14): <code>list[float]</code> の欄と返却 / <code>list[float]</code> fields and responses</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: 本文モデルに <code>list[float]</code> の欄を追加(要素は float の欄と同じ lax 規則: 整数・<code>&quot;3.25&quot;</code>・<code>&quot; 4 &quot;</code>・<code>true</code>・<code>&quot;1_0.5&quot;</code> を受け、<code>&quot;x&quot;</code>・<code>null</code> は 422)。戻り値の辞書で <code>list[float]</code>(欄そのもの、処理本体で作ったリスト)を返せる(補助関数 <code>_jlf</code>、Float64 の表記は Python の repr = <code>json.dumps</code> と同じ)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_weights</code>(7要求: <code>[1.5, 2, 0.1, 0.2]</code> の合計 <code>3.8000000000000003</code>、<code>1e20</code>・<code>-0.0</code>・<code>2.5E-5</code>、lax の各形、422)が本物の FastAPI 0.166.0 と<strong>実 Mojo(WSL Mojo 1.2.0)・RMojo の両方で一致</strong>。全16見本が両方で MATCH。<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功。RMojo 本体は変更なし。</li>
+<li>調べて見送ったもの: 引用符つきの <code>&quot;inf&quot;</code>/<code>&quot;nan&quot;</code> は pydantic が受けるが、FastAPI の応答で返すと JSON にできず失敗する(標準の JSON に無限大が無いため)。受けて返さない場合だけ意味が保てるので、範囲が狭く今回は対応しない(422 のまま)。</li>
+<li>未対応: <code>list[bool]</code>、リストの欄の既定値・書き換え、<code>&quot;inf&quot;</code>/<code>&quot;nan&quot;</code>、インスタンスを欄・リストに持つ形。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: body models may now have <code>list[float]</code> fields (items follow the lax rules of float fields: integers, <code>&quot;3.25&quot;</code>, <code>&quot; 4 &quot;</code>, <code>true</code> and <code>&quot;1_0.5&quot;</code> are accepted; <code>&quot;x&quot;</code> and <code>null</code> give 422). A returned dict may contain a <code>list[float]</code> (the field itself or a list built in the handler), written by the helper <code>_jlf</code>; Float64 prints like Python's repr, which is what <code>json.dumps</code> writes.</li>
+<li><strong>Measured</strong>: the new sample <code>api_weights</code> (7 requests: the sum of <code>[1.5, 2, 0.1, 0.2]</code> is <code>3.8000000000000003</code>, <code>1e20</code>, <code>-0.0</code>, <code>2.5E-5</code>, the lax forms, 422s) <strong>matches the real FastAPI 0.166.0 on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. All 16 samples MATCH on both. <code>test_py2mojo.py</code>: all 9 under WSL 3.12, 8 under Windows 3.14. RMojo itself is unchanged.</li>
+<li>Looked at and deferred: pydantic accepts quoted <code>&quot;inf&quot;</code>/<code>&quot;nan&quot;</code>, but FastAPI fails when such a value is returned (standard JSON has no infinity). The meaning would only hold when the value is accepted and never returned, which is narrow, so it stays 422 for now.</li>
+<li>Not done: <code>list[bool]</code>, defaults for list fields and changing them, <code>&quot;inf&quot;</code>/<code>&quot;nan&quot;</code>, instances held in fields or lists.</li>
+</ul>
+<h2>2026-12-11 追記(15): インスタンスを欄に持つクラス(合成) / Classes holding instances in fields (composition)</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: クラスの欄に別のクラスのインスタンスを持てる(<code>self.engine = Engine(power)</code>)。条件は <strong><code>__init__</code> でその場で新しく作ること</strong>(その欄だけが参照するので、Mojo の struct の値の欄と Python の参照で意味が同じ)。欄は <code>var engine: Engine</code> になり、<code>self.engine.start()</code>・<code>car.engine.power += 10</code>・<code>c.tank.fill(..)</code> のような連鎖が使える。<code>self.engine</code> の <code>mut</code> メソッドを呼ぶ・<code>self.tank.level</code> に代入する・<code>self.tank.log.append</code> するメソッドは <code>mut self</code> に、そうした変更をする関数の引数は <code>mut</code> になる(欄をたどって判定)。</li>
+<li><strong>拒否</strong>: 欄に引数や既存の変数を入れる(<code>self.p = p</code>: 呼び出し元と共有になる)、自分と同じクラスの欄(無限の大きさ)、欄の取り出し(<code>e = car.engine</code>: Python は共有、Mojo はコピー)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>composed</code>(Car が Engine と Tank を持つ。欄の連鎖、<code>mut</code> の伝播、関数の <code>mut</code> 引数経由の変更、例外)が<strong>実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で Python と一致</strong>(RMojo 本体は変更なし)。全17見本が両方で MATCH。<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功(生成形と拒否の試験を追加)。</li>
+<li>未対応: インスタンスのリスト・辞書、欄に既存のインスタンスを入れること、継承・特殊メソッド。
+<strong>English</strong>:</li>
+<li>py2mojo: a class field may hold an instance of another class (<code>self.engine = Engine(power)</code>), provided it is <strong>created right there in <code>__init__</code></strong>: only that field refers to it, so a Mojo struct value field means the same as the Python reference. The field becomes <code>var engine: Engine</code>, and chains such as <code>self.engine.start()</code>, <code>car.engine.power += 10</code> and <code>c.tank.fill(..)</code> work. A method that calls a <code>mut</code> method of <code>self.engine</code>, assigns <code>self.tank.level</code> or does <code>self.tank.log.append</code> takes <code>mut self</code>, and a function argument changed that way becomes <code>mut</code> (resolved through the fields).</li>
+<li><strong>Refused</strong>: putting a parameter or an existing variable into a field (<code>self.p = p</code>: it would be shared with the caller), a field of the class's own type (infinite size), and taking a field out (<code>e = car.engine</code>: Python shares it, Mojo would copy it).</li>
+<li><strong>Measured</strong>: the new sample <code>composed</code> (a Car holding an Engine and a Tank: field chains, <code>mut</code> propagation, changes through a function's <code>mut</code> parameter, exceptions) <strong>matches Python on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong> (RMojo itself unchanged). All 17 samples MATCH on both. <code>test_py2mojo.py</code>: all 9 under WSL 3.12 and 8 under Windows 3.14 (tests for the generated shape and the refusals added).</li>
+<li>Not done: lists/dicts of instances, putting an existing instance into a field, inheritance and special methods.</li>
+</ul>
+<h2>2026-12-11 追記(16): インスタンスのリスト、<code>KeyError</code> の文言 / Lists of instances, the <code>KeyError</code> message</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>list[Player]</code> のようなインスタンスのリストに対応(ローカル変数とクラスの欄)。入れられるのは<strong>その場で作った新しいインスタンスだけ</strong>(<code>ps.append(Player(..))</code>)。<code>ps[i].win(5)</code>・<code>ps[i].score -= 3</code>・<code>for p in ps:</code> での読み取り・<code>len</code> が使える。要素のクラスは Mojo の <code>List</code> の要件に合わせて <code>struct Player(Copyable, Movable)</code> になる(生成コードが暗黙にコピーする所は作らない)。<code>self.players[i].win(..)</code> を呼ぶメソッドは <code>mut self</code> になる(欄と添字をたどって判定)。</li>
+<li><strong>拒否</strong>: 既存の変数を入れる(<code>ps.append(p)</code>: Python は共有)、要素の取り出し(<code>q = ps[0]</code>: Python は共有、Mojo はコピー。<strong>試験を書く途中で、これが黙ってコピーに変換されていたのを見つけて修正</strong>)、インスタンスのリストを関数の引数・戻り値にすること、print。</li>
+<li><strong>既存の不具合の修正</strong>: Python の <code>str(KeyError(&quot;m&quot;))</code> は <code>'m'</code>(repr、引用符つき)になるが、これまでの変換は引用符なしだった(新しい見本で実測して発見)。<code>KeyError</code> の文言は補助関数 <code>_repr_s</code>(Python の repr と同じ引用符の選び方とエスケープ)を通すようにした。</li>
+<li><strong>実測</strong>: 新しい見本 <code>roster</code>(リストの要素の変更、League が Player のリストを持つ、<code>mut</code> の伝播、<code>KeyError</code>)を含む<strong>全18見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功(拒否の試験を追加)。</li>
+<li>未対応: <code>for p in ps:</code> の中での要素の変更(Mojo の読み取り参照のためコンパイルエラーで止まる。黙って誤変換はしない)、インスタンスの辞書、継承・特殊メソッド。
+<strong>English</strong>:</li>
+<li>py2mojo: lists of instances such as <code>list[Player]</code> are supported, as local variables and as class fields. Only <strong>a new instance made right there</strong> may be put in (<code>ps.append(Player(..))</code>). <code>ps[i].win(5)</code>, <code>ps[i].score -= 3</code>, reading in <code>for p in ps:</code> and <code>len</code> work. The element class becomes <code>struct Player(Copyable, Movable)</code> to meet Mojo's <code>List</code> requirements (the generated code never makes an implicit copy). A method calling <code>self.players[i].win(..)</code> takes <code>mut self</code> (resolved through fields and indexes).</li>
+<li><strong>Refused</strong>: putting an existing variable in (<code>ps.append(p)</code>: Python would share it), taking an element out (<code>q = ps[0]</code>: Python shares, Mojo would copy; <strong>while writing the tests I found this was silently converted to a copy, and fixed it</strong>), lists of instances as function arguments or return values, and printing.</li>
+<li><strong>Fix of an existing bug</strong>: Python's <code>str(KeyError(&quot;m&quot;))</code> is <code>'m'</code> (the repr, with quotes), but the converter dropped the quotes (found by measuring the new sample). The <code>KeyError</code> message now goes through the helper <code>_repr_s</code>, which picks quotes and escapes like Python's repr.</li>
+<li><strong>Measured</strong>: <strong>all 18 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>roster</code> (changing list elements, a League holding a list of Players, <code>mut</code> propagation, <code>KeyError</code>). RMojo itself is unchanged. <code>test_py2mojo.py</code>: all 9 under WSL 3.12 and 8 under Windows 3.14 (refusal tests added).</li>
+<li>Not done: changing an element inside <code>for p in ps:</code> (Mojo's read-only reference stops it with a compile error; nothing is silently mis-converted), dicts of instances, inheritance and special methods.</li>
+</ul>
+<h2>2026-12-11 追記(17): ループの中でリストの要素を変える / Changing list elements inside a loop</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>for p in ps:</code> の本体で要素を変える(<code>p.score += 1</code>・<code>p.win()</code>・<code>p.name = …</code>)とき、Python のループ名は要素そのものなので、Mojo では <code>for ref p in ps:</code>(書き換えできる参照)にする。読むだけのループは従来どおり既定の読み取り参照(<code>for p in ps:</code>)。<code>self.players</code> を回して要素を変えるメソッドは <code>mut self</code>、引数の <code>lg.players</code> を回して変える関数は <code>mut lg</code> になる。</li>
+<li>RMojo 本体: <code>src/mojo_syntax.rs</code> で <code>for ref x in xs:</code> を <code>for x in xs:</code> に読み替える(RMojo のループ名は元から要素そのもの)。試験 <code>py2mojo_spellings</code> に追加。</li>
+<li><strong>実測</strong>: 見本 <code>roster</code> に、ループでの変更(ローカルのリスト・メソッド内・関数の引数経由)を足し、<strong>全18見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>。回帰: <code>tests/run.py</code> 差分0、<code>cargo test</code> 成功(12件+4件)、<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功(<code>for ref</code> の生成形の試験を追加)。</li>
+<li>未対応: インスタンスの辞書、継承・特殊メソッド。
+<strong>English</strong>:</li>
+<li>py2mojo: when the body of <code>for p in ps:</code> changes the element (<code>p.score += 1</code>, <code>p.win()</code>, <code>p.name = …</code>), the Python loop name is the element itself, so Mojo gets <code>for ref p in ps:</code> (a writable reference). Loops that only read keep Mojo's default read-only reference (<code>for p in ps:</code>). A method that changes elements while looping over <code>self.players</code> takes <code>mut self</code>, and a function looping over a parameter's <code>lg.players</code> takes <code>mut lg</code>.</li>
+<li>RMojo itself: <code>src/mojo_syntax.rs</code> reads <code>for ref x in xs:</code> as <code>for x in xs:</code> (RMojo's loop names already are the elements). Added to the <code>py2mojo_spellings</code> test.</li>
+<li><strong>Measured</strong>: the <code>roster</code> sample gained changes inside loops (a local list, inside a method, through a function parameter), and <strong>all 18 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. Regressions: <code>tests/run.py</code> 0 differences, <code>cargo test</code> passed (12 + 4), <code>test_py2mojo.py</code> all 9 under WSL 3.12 and 8 under Windows 3.14 (a test for the generated <code>for ref</code> added).</li>
+<li>Not done: dicts of instances, inheritance and special methods.</li>
+</ul>
+<h2>2026-12-11 追記(18): インスタンスの辞書 / Dicts of instances</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>dict[str, Account]</code> のようなインスタンスの辞書に対応(ローカル変数とクラスの欄)。入れられるのはその場で作った新しいインスタンスだけ。<code>d[k].balance *= 2</code>・<code>for k in d:</code> と <code>d[k]</code> での読み取り・<code>in</code>・<code>len</code> が使える。<code>d[k].deposit(..)</code> のような <code>mut</code> メソッドの呼び出しは、Mojo では <code>d[k]</code> がコピーを要求するため <code>ref _r1 = d[k]</code> で参照を束ねてから呼ぶ(実 Mojo で動作を確かめてから採用)。</li>
+<li><strong>拒否</strong>: 要素の取り出し(<code>a = d[k]</code>)、<code>get</code>・<code>items()</code>、式の中での <code>mut</code> メソッド呼び出し、関数の引数・戻り値にすること。</li>
+<li>RMojo 本体: <code>ref r = x</code> を、Mojo モードの代入コピーをしない組み込み <code>__ref</code> に読み替える(<code>src/mojo_syntax.rs</code>・<code>src/lib.rs</code>)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>registry</code>(Bank が Account の辞書を持つ、<code>KeyError</code>、例外)を含む<strong>全19見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>。回帰: <code>tests/run.py</code> 差分0、<code>cargo test</code> 成功(12件+4件)、<code>test_py2mojo.py</code> は WSL 3.12 で全9件・Windows 3.14 で8件成功。</li>
+<li>未対応: 継承・特殊メソッド、<code>list[bool]</code>。
+<strong>English</strong>:</li>
+<li>py2mojo: dicts of instances such as <code>dict[str, Account]</code> (local variables and class fields). Only new instances go in. <code>d[k].balance *= 2</code>, reading via <code>for k in d:</code> and <code>d[k]</code>, <code>in</code> and <code>len</code> work. Calling a <code>mut</code> method such as <code>d[k].deposit(..)</code> binds a reference first with <code>ref _r1 = d[k]</code>, because Mojo's <code>d[k]</code> would otherwise need a copy (adopted after checking it on real Mojo).</li>
+<li><strong>Refused</strong>: taking a value out (<code>a = d[k]</code>), <code>get</code> and <code>items()</code>, <code>mut</code> method calls inside expressions, and passing or returning such dicts.</li>
+<li>RMojo itself: <code>ref r = x</code> is read as the builtin <code>__ref</code>, which skips the Mojo-mode copy on assignment (<code>src/mojo_syntax.rs</code>, <code>src/lib.rs</code>).</li>
+<li><strong>Measured</strong>: <strong>all 19 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>registry</code> (a Bank holding a dict of Accounts, <code>KeyError</code>, exceptions). Regressions: <code>tests/run.py</code> 0 differences, <code>cargo test</code> passed (12 + 4), <code>test_py2mojo.py</code> all 9 under WSL 3.12 and 8 under Windows 3.14.</li>
+<li>Not done: inheritance and special methods, <code>list[bool]</code>.</li>
+</ul>
+<h2>2026-12-11 追記(19): bool 欄の lax モードと <code>list[bool]</code> / Lax-mode bool fields and <code>list[bool]</code></h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><strong>実測で見つけた既存の食い違いを修正</strong>: WSL の pydantic で確かめたところ、lax モードの bool 欄は <code>true</code>/<code>false</code> のほか、数値の <code>1</code>・<code>0</code>(<code>1.0</code>・<code>1e0</code>・<code>-0</code> も)と、文字列の <code>0/1/off/on/f/t/false/true/n/y/no/yes</code>(大文字小文字は問わない)を受ける。<code>2</code>・<code>0.5</code>・<code>&quot; true &quot;</code>・<code>&quot;01&quot;</code>・<code>&quot;&quot;</code>・<code>null</code> は 422。これまでの変換は <code>true</code>/<code>false</code> しか受けていなかったため、補助関数 <code>_lax_bool</code> で同じ規則にした。</li>
+<li><code>fastapi2mojo.py</code>: 本文モデルの <code>list[bool]</code> 欄(要素は同じ lax 規則)と、<code>list[bool]</code> の返却(<code>_jlb</code>)に対応。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_flags</code>(12要求)を含む<strong>全20見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>。API の見本は本物の FastAPI 0.166.0 の出力と比べた。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。</li>
+<li>未対応: 継承・特殊メソッド。
+<strong>English</strong>:</li>
+<li><strong>An existing mismatch found by measurement, now fixed</strong>: checked against pydantic in WSL, a lax-mode bool field accepts <code>true</code>/<code>false</code>, the numbers <code>1</code> and <code>0</code> (also <code>1.0</code>, <code>1e0</code>, <code>-0</code>), and the strings <code>0/1/off/on/f/t/false/true/n/y/no/yes</code> in any case. <code>2</code>, <code>0.5</code>, <code>&quot; true &quot;</code>, <code>&quot;01&quot;</code>, <code>&quot;&quot;</code> and <code>null</code> give 422. The converter only took <code>true</code>/<code>false</code>; the helper <code>_lax_bool</code> now follows the same rules.</li>
+<li><code>fastapi2mojo.py</code>: body models may have <code>list[bool]</code> fields (items follow the same lax rules), and handlers may return a <code>list[bool]</code> (<code>_jlb</code>).</li>
+<li><strong>Measured</strong>: <strong>all 20 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_flags</code> (12 requests). The API samples are compared with the real FastAPI 0.166.0 output. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.</li>
+<li>Not done: inheritance and special methods.</li>
+</ul>
+<h2>2026-12-11 追記(20): 特殊メソッド <code>__str__</code> / The special method <code>__str__</code></h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: クラスの <code>__str__(self) -&gt; str</code> に対応。<code>print(obj)</code>・<code>str(obj)</code>・f-string の <code>{obj}</code> は、Python と同じくそのクラスの <code>__str__</code> を呼ぶ(<code>obj.__str__()</code> に変換)。欄の連鎖(<code>str(self.price)</code>)やリストの要素(<code>print(x)</code>・<code>str(items[1].price)</code>)でも使える。<code>__str__</code> を持たないクラスの print は従来どおり拒否、<code>__eq__</code> など他の特殊メソッドも拒否。</li>
+<li><strong>見本で見つけた既存の不具合を修正</strong>: リストに入るクラス(<code>Copyable</code>)の欄に別のクラスがあると、Mojo が「欄がコピーできない」でコンパイルを止めた。<code>Copyable, Movable</code> を付ける対象を、欄をたどって閉じるようにした。</li>
+<li><strong>実測</strong>: 新しい見本 <code>strs</code>(Money/Item の <code>__str__</code>、負の金額、入れ子の <code>str</code>、f-string、リストの要素)を含む<strong>全21見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。</li>
+<li>未対応: 継承、<code>__eq__</code>・<code>__len__</code> などの他の特殊メソッド。
+<strong>English</strong>:</li>
+<li>py2mojo: classes may define <code>__str__(self) -&gt; str</code>. <code>print(obj)</code>, <code>str(obj)</code> and <code>{obj}</code> in an f-string call the class's own <code>__str__</code>, as Python does (converted to <code>obj.__str__()</code>). It also works through field chains (<code>str(self.price)</code>) and list elements (<code>print(x)</code>, <code>str(items[1].price)</code>). Printing a class without <code>__str__</code> is still refused, and so are other special methods such as <code>__eq__</code>.</li>
+<li><strong>An existing bug found through the sample, now fixed</strong>: when a class stored in a list (<code>Copyable</code>) had a field of another class, Mojo stopped with &quot;field cannot be copied&quot;. The set of classes that get <code>Copyable, Movable</code> is now closed over their fields.</li>
+<li><strong>Measured</strong>: <strong>all 21 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>strs</code> (<code>__str__</code> on Money/Item, negative amounts, nested <code>str</code>, f-strings, list elements). RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped.</li>
+<li>Not done: inheritance, other special methods such as <code>__eq__</code> and <code>__len__</code>.</li>
+</ul>
+<h2>2026-12-11 追記(21): 特殊メソッド <code>__eq__</code> と <code>__len__</code> / The special methods <code>__eq__</code> and <code>__len__</code></h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>__eq__(self, other: &quot;Vec&quot;) -&gt; bool</code> に対応。同じクラスどうしの <code>a == b</code> は <code>a.__eq__(b)</code>、<code>a != b</code> は <code>not a.__eq__(b)</code>(Python 3 は <code>__ne__</code> が無ければ <code>__eq__</code> の否定)。<code>other</code> は読み取り専用の参照で渡す(Mojo の既定)。<code>__eq__</code> の無いクラスの比較・<code>&lt;</code> などは従来どおり拒否(同一性か値かが決まらないため)。注釈は Python 3.12 でクラス本体の中から自分の名前を参照できないので、文字列の前方参照 <code>&quot;Vec&quot;</code> を読むようにした。</li>
+<li><code>__len__(self) -&gt; int</code> に対応: <code>len(obj)</code> は <code>obj.__len__()</code>。<code>__len__</code> の無いクラスの <code>len()</code> は拒否。</li>
+<li><strong>実測</strong>: 新しい見本 <code>specials</code>(<code>==</code>/<code>!=</code>、変更後の比較、リストの要素との比較、<code>__len__</code>)を含む<strong>全22見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(生成形と拒否の試験を追加)。</li>
+<li>未対応: 継承、<code>__lt__</code>・<code>__hash__</code>・<code>__add__</code> などの他の特殊メソッド。
+<strong>English</strong>:</li>
+<li>py2mojo: classes may define <code>__eq__(self, other: &quot;Vec&quot;) -&gt; bool</code>. <code>a == b</code> between instances of that class becomes <code>a.__eq__(b)</code> and <code>a != b</code> becomes <code>not a.__eq__(b)</code> (in Python 3, a missing <code>__ne__</code> negates <code>__eq__</code>). <code>other</code> is passed as a read-only reference (Mojo's default). Comparing a class without <code>__eq__</code>, and <code>&lt;</code> and the like, are still refused (identity versus value would be undecided). Python 3.12 cannot name a class inside its own body in an annotation, so the quoted forward reference <code>&quot;Vec&quot;</code> is now read.</li>
+<li><code>__len__(self) -&gt; int</code> is supported: <code>len(obj)</code> becomes <code>obj.__len__()</code>. <code>len()</code> of a class without <code>__len__</code> is refused.</li>
+<li><strong>Measured</strong>: <strong>all 22 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>specials</code> (<code>==</code>/<code>!=</code>, comparing after a change, comparing with list elements, <code>__len__</code>). RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).</li>
+<li>Not done: inheritance, other special methods such as <code>__lt__</code>, <code>__hash__</code> and <code>__add__</code>.</li>
+</ul>
+<h2>2026-12-11 追記(22): 継承(平らにして変換) / Inheritance (flattened)</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>Mojo の struct には継承が無い。py2mojo は単一継承のクラスを<strong>独立した struct に平らにする</strong>: 親のメソッドを写し(子の定義が優先)、<code>__init__</code> 先頭の <code>super().__init__(a, b)</code> は親の <code>__init__</code> の本体を引数で置き換えて展開する(何段でも)。メソッド呼び出しは静的に決まる。</li>
+<li><strong>意味を守るための拒否</strong>: 親クラス型の名前に子のインスタンスを入れる形(<code>a: Shape = Rect(..)</code>、<code>def g(a: Shape)</code> に <code>Rect</code> を渡す、<code>list[Shape]</code> に <code>Rect</code> を入れる)は、Python では子のメソッドが呼ばれる(動的な振り分け)ため拒否。<code>__init__</code> 以外の <code>super()</code>、多重継承、後で定義されるクラスを親にすること、<code>super().__init__</code> に名前・定数以外の引数を渡すことも拒否。</li>
+<li><strong>実測</strong>: 新しい見本 <code>shapes</code>(Shape → Rect → Square の3段、メソッドの上書き、親メソッドから上書きされた <code>area()</code> を呼ぶ形、子だけのメソッド、子のリスト)を含む<strong>全23見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(拒否の試験4件を追加)。</li>
+<li>未対応: 動的な振り分け(親クラス型を通した呼び出し)、<code>isinstance</code>、<code>__lt__</code>・<code>__hash__</code>・<code>__add__</code> などの他の特殊メソッド。
+<strong>English</strong>:</li>
+<li>Mojo structs have no inheritance. py2mojo <strong>flattens a single-inheritance class into a standalone struct</strong>: the parent's methods are copied in (the subclass's own definitions win), and a leading <code>super().__init__(a, b)</code> in <code>__init__</code> is expanded into the parent's <code>__init__</code> body with the arguments substituted (at any depth). Method calls are resolved statically.</li>
+<li><strong>Refused to keep the meaning</strong>: putting a subclass instance under a base-class name (<code>a: Shape = Rect(..)</code>, passing a <code>Rect</code> to <code>def g(a: Shape)</code>, adding a <code>Rect</code> to a <code>list[Shape]</code>), because Python would call the subclass's methods (dynamic dispatch). Also refused: <code>super()</code> outside <code>__init__</code>, multiple inheritance, a base class defined later in the file, and <code>super().__init__</code> arguments other than names or constants.</li>
+<li><strong>Measured</strong>: <strong>all 23 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>shapes</code> (three levels Shape → Rect → Square, overridden methods, a parent method calling the overridden <code>area()</code>, subclass-only methods, a list of the subclass). RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (four refusal tests added).</li>
+<li>Not done: dynamic dispatch (calls through a base-class type), <code>isinstance</code>, other special methods such as <code>__lt__</code>, <code>__hash__</code> and <code>__add__</code>.</li>
+</ul>
+<h2>2026-12-11 追記(23): 比較と算術の特殊メソッド / Comparison and arithmetic special methods</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>__lt__</code>・<code>__gt__</code>・<code>__le__</code>・<code>__ge__</code>・<code>__ne__</code>(いずれも <code>(self, other: &quot;同じクラス&quot;) -&gt; bool</code>)に対応。Python と同じ順で解決する: <code>a &lt; b</code> はまず <code>a.__lt__(b)</code>、無ければ反射の <code>b.__gt__(a)</code>(<code>&lt;=</code> と <code>&gt;=</code> も同様)、<code>!=</code> は <code>__ne__</code> が無ければ <code>not a.__eq__(b)</code>。どれも無い比較は従来どおり拒否。</li>
+<li><code>__add__</code>・<code>__sub__</code>・<code>__mul__</code>(<code>(self, other: &quot;同じクラス&quot;) -&gt; &quot;同じクラス&quot;</code>)に対応: <code>a + b</code> は <code>a.__add__(b)</code>。<strong>新しいインスタンス <code>Cls(...)</code> を返すことを必須</strong>にした(<code>return self</code> などは Python では同じ物を共有するため拒否)。<code>total = total + Money(p)</code> のような再代入も可。</li>
+<li><strong>実測</strong>: 新しい見本 <code>operators</code>(Money: <code>+</code>・<code>-</code>・連鎖・<code>&lt;</code>/<code>&lt;=</code>・反射の <code>&gt;</code>/<code>&gt;=</code>・<code>==</code>/<code>!=</code>、Vec: float の <code>+</code>・<code>*</code>・<code>__gt__</code> と反射の <code>&lt;</code>)を含む<strong>全24見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(生成形と拒否の試験を追加)。</li>
+<li>未対応: <code>+=</code>(<code>__iadd__</code>)、<code>__radd__</code> など型の違う相手との演算、<code>__hash__</code>、<code>isinstance</code>、動的な振り分け。
+<strong>English</strong>:</li>
+<li>py2mojo: <code>__lt__</code>, <code>__gt__</code>, <code>__le__</code>, <code>__ge__</code> and <code>__ne__</code> (each <code>(self, other: &quot;SameClass&quot;) -&gt; bool</code>) are supported and resolved in Python's order: <code>a &lt; b</code> tries <code>a.__lt__(b)</code>, then the reflected <code>b.__gt__(a)</code> (likewise for <code>&lt;=</code> and <code>&gt;=</code>); <code>!=</code> without <code>__ne__</code> becomes <code>not a.__eq__(b)</code>. A comparison with none of these is still refused.</li>
+<li><code>__add__</code>, <code>__sub__</code> and <code>__mul__</code> (<code>(self, other: &quot;SameClass&quot;) -&gt; &quot;SameClass&quot;</code>) are supported: <code>a + b</code> becomes <code>a.__add__(b)</code>. <strong>The method must return a new instance <code>Cls(...)</code></strong> (<code>return self</code> and the like are refused, since Python would share the object). Rebinding such as <code>total = total + Money(p)</code> works.</li>
+<li><strong>Measured</strong>: <strong>all 24 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>operators</code> (Money: <code>+</code>, <code>-</code>, chains, <code>&lt;</code>/<code>&lt;=</code>, reflected <code>&gt;</code>/<code>&gt;=</code>, <code>==</code>/<code>!=</code>; Vec: float <code>+</code> and <code>*</code>, <code>__gt__</code> and the reflected <code>&lt;</code>). RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).</li>
+<li>Not done: <code>+=</code> (<code>__iadd__</code>), mixed-type operands such as <code>__radd__</code>, <code>__hash__</code>, <code>isinstance</code>, dynamic dispatch.</li>
+</ul>
+<h2>2026-12-11 追記(24): <code>isinstance</code> と、動的な振り分けの検討 / <code>isinstance</code>, and a study of dynamic dispatch</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>isinstance(x, C)</code>・<code>isinstance(x, (A, B))</code> に対応。親クラス型の名前に子のインスタンスを入れる形を拒否しているため、各名前の型は変換時に1つに決まる。そこで結果を<strong>変換時に決める</strong>(クラスは自分か祖先なら真、<code>bool</code> は Python と同じく <code>int</code> でもある、<code>list</code>・<code>dict</code>・<code>str</code>・<code>float</code> も可)。生成形は <code>_known(x, True)</code> で、<code>x</code> を読むことで Mojo の「未使用の変数」「常に真の条件」の警告を避ける。引数が式(呼び出しなど副作用がありうるもの)の場合は拒否。</li>
+<li><strong>動的な振り分けの検討(実装は見送り)</strong>: 親クラス型の名前・引数・リストに子を入れる Python の形を Mojo へ写すには、実行時に型を持つ仕組みが要る。調べた選択肢:
+<ul>
+<li>標準の <code>Variant</code>(出典 https://docs.modular.com/mojo/std/utils/variant/Variant 、https://mojolang.org/docs/std/utils/variant/Variant/ ): 決まった型の集合の実行時の和で、<code>isa</code> で型を調べる。要素は <code>Copyable</code> が必要で、現行の文書では読み取りにも <code>mut</code> の変数が要る。→ 親クラス型を「そのクラスと全子孫の <code>Variant</code>」にし、メソッド呼び出しを <code>isa</code> の分岐に展開すれば写せる見込み。ただし Python の参照(共有)と <code>Variant</code> の値(コピー)の違いがリスト・引数で再び問題になる。</li>
+<li>トレイト(出典 https://docs.modular.com/mojo/manual/traits ): 静的な多相(ジェネリクス)で、異なる型を1つのリストに入れる用途には単独では足りない。</li>
+<li>共同体の試み(vtable による型消去、出典 https://forum.modular.com/t/implementing-runtime-polymorphism-in-mojo/2486 、https://github.com/liuzhishan/mojo-dynamic-dispatch ): 参照のみ、コードは写していない。時期が古く現行の Mojo で動くかは未確認。</li>
+<li><strong>採否</strong>: 誤変換を避ける今の方針(親クラス型への子の代入は拒否)を維持。<code>Variant</code> による展開は、共有の意味を守る設計(リストの要素を参照で持つ形)が決まってから着手する。</li>
+</ul>
+</li>
+<li><strong>実測</strong>: 新しい見本 <code>kinds</code>(3段の継承の <code>isinstance</code>、タプル、<code>bool</code>/<code>int</code>、<code>list</code>、関数内・ループ内)を含む<strong>全25見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。
+<strong>English</strong>:</li>
+<li>py2mojo: <code>isinstance(x, C)</code> and <code>isinstance(x, (A, B))</code> are supported. Because a base-class name never holds a subclass instance (refused), every name has exactly one type at conversion time, so the result is <strong>decided when converting</strong> (a class matches itself and its ancestors; <code>bool</code> also counts as <code>int</code>, as in Python; <code>list</code>, <code>dict</code>, <code>str</code> and <code>float</code> work too). The generated form is <code>_known(x, True)</code>; reading <code>x</code> avoids Mojo's &quot;unused variable&quot; and &quot;condition always true&quot; warnings. An argument that is an expression with possible side effects (such as a call) is refused.</li>
+<li><strong>Dynamic dispatch study (implementation deferred)</strong>: Python code that puts subclass objects behind base-class names, parameters or lists needs runtime type information in Mojo. Options looked at:
+<ul>
+<li>The standard <code>Variant</code> (sources https://docs.modular.com/mojo/std/utils/variant/Variant , https://mojolang.org/docs/std/utils/variant/Variant/ ): a runtime union over a fixed set of types, checked with <code>isa</code>; elements must be <code>Copyable</code>, and current docs say even reads need a <code>mut</code> variable. → A base-class type could become a <code>Variant</code> of the class and all its subclasses, with method calls expanded into <code>isa</code> branches. However, the gap between Python references (sharing) and <code>Variant</code> values (copies) comes back for lists and arguments.</li>
+<li>Traits (source https://docs.modular.com/mojo/manual/traits ): static polymorphism (generics); not enough on their own for putting different types in one list.</li>
+<li>Community attempts (type erasure with vtables; sources https://forum.modular.com/t/implementing-runtime-polymorphism-in-mojo/2486 , https://github.com/liuzhishan/mojo-dynamic-dispatch ): read only, no code copied; they are older and were not checked against current Mojo.</li>
+<li><strong>Decision</strong>: keep the current rule that avoids mis-conversion (assigning a subclass to a base-class name is refused). A <code>Variant</code>-based expansion waits for a design that keeps Python's sharing (list elements held by reference).</li>
+</ul>
+</li>
+<li><strong>Measured</strong>: <strong>all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>kinds</code> (<code>isinstance</code> over three levels of inheritance, tuples, <code>bool</code>/<code>int</code>, <code>list</code>, inside a function and a loop). RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped.</li>
+</ul>
+<h2>2026-12-11 追記(25): オブジェクトの <code>+=</code> と、メソッドのオブジェクト引数 / <code>+=</code> on objects, and object arguments of methods</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>__iadd__</code> の無いクラスでの <code>a += b</code>・<code>a -= b</code>・<code>a *= b</code> は、Python と同じく <code>a = a.__add__(b)</code>(新しいオブジェクトへの付け替え)に変換する。ローカル変数・欄(<code>self.total += m</code>)の両方で使える。<code>__iadd__</code> などの定義は従来どおり拒否。</li>
+<li>メソッドの引数にインスタンスを取れるようにした(これまでは一律に拒否)。Mojo の既定(読み取り専用の参照)で渡すので、<strong>引数を変える・欄やリストにしまう・別名にする・そのまま返す形は拒否</strong>(Python では呼び出し元と同じ物を共有するため)。読むだけなら可(<code>self.y = p.x</code>、<code>self.total += m</code>)。</li>
+<li><strong>実測</strong>: 見本 <code>operators</code> に Wallet(<code>take(self, m: Money)</code> と <code>self.total += m</code>)と、ローカルの <code>+=</code>・<code>-=</code>・<code>*=</code> を足し、<strong>全25見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(メソッドの引数の可否の試験を追加)。</li>
+<li>未対応: 型の違う相手との演算(<code>__radd__</code>、<code>Money * 3</code> など)、<code>__hash__</code>、動的な振り分け。
+<strong>English</strong>:</li>
+<li>py2mojo: for a class without <code>__iadd__</code>, <code>a += b</code>, <code>a -= b</code> and <code>a *= b</code> become <code>a = a.__add__(b)</code> (rebinding to the new object), as in Python. This works for local variables and fields (<code>self.total += m</code>). Defining <code>__iadd__</code> and the like is still refused.</li>
+<li>Methods may now take instance arguments (previously always refused). They are passed as Mojo's default read-only reference, so <strong>changing the argument, storing it in a field or list, aliasing it or returning it is refused</strong> (in Python it is the caller's own object). Reading it is fine (<code>self.y = p.x</code>, <code>self.total += m</code>).</li>
+<li><strong>Measured</strong>: the <code>operators</code> sample gained a Wallet (<code>take(self, m: Money)</code> with <code>self.total += m</code>) and local <code>+=</code>, <code>-=</code>, <code>*=</code>; <strong>all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for allowed and refused method arguments added).</li>
+<li>Not done: mixed-type operands (<code>__radd__</code>, <code>Money * 3</code> ...), <code>__hash__</code>, dynamic dispatch.</li>
+</ul>
+<h2>2026-12-11 追記(26): 数値との演算と反射の特殊メソッド / Operations with numbers and reflected special methods</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>__add__</code>・<code>__sub__</code>・<code>__mul__</code> の相手を、同じクラスのほか <code>int</code>・<code>float</code> にもできる(<code>def __mul__(self, k: int) -&gt; &quot;Money&quot;</code>)。反射の <code>__radd__</code>・<code>__rsub__</code>・<code>__rmul__</code>(相手は <code>int</code>・<code>float</code>)にも対応。Python と同じ順で解決する: <code>m * 3</code> は <code>m.__mul__(3)</code>、<code>3 * m</code> は数値側にオブジェクト用の処理が無いので <code>m.__rmul__(3)</code>。<code>fee *= 10</code> も <code>fee = fee.__mul__(10)</code>。</li>
+<li><strong>拒否</strong>: 相手の型が注釈と違う形(<code>int</code> と注釈した <code>__mul__</code> に <code>2.5</code>、反射の無いクラスで <code>3 * m</code> など)。Python では注釈が型を変えないため、Mojo の型変換で黙って意味が変わるのを避ける。</li>
+<li><strong>実測</strong>: 見本 <code>operators</code> に <code>fee * 3</code>・<code>4 * fee</code>・<code>2 * fee + fee * 2</code>・<code>fee *= 10</code>・float の <code>0.5 * pos</code> を足し、<strong>全25見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(生成形と拒否の試験を追加)。</li>
+<li>未対応: <code>__hash__</code>(辞書のキーにオブジェクト)、<code>__truediv__</code> などの他の演算子、動的な振り分け。
+<strong>English</strong>:</li>
+<li>py2mojo: <code>__add__</code>, <code>__sub__</code> and <code>__mul__</code> may now take <code>int</code> or <code>float</code> operands as well as the same class (<code>def __mul__(self, k: int) -&gt; &quot;Money&quot;</code>), and the reflected <code>__radd__</code>, <code>__rsub__</code> and <code>__rmul__</code> (operand <code>int</code> or <code>float</code>) are supported. Resolution follows Python: <code>m * 3</code> is <code>m.__mul__(3)</code>, while <code>3 * m</code> becomes <code>m.__rmul__(3)</code> because the number has no method for the object. <code>fee *= 10</code> becomes <code>fee = fee.__mul__(10)</code>.</li>
+<li><strong>Refused</strong>: an operand whose type differs from the annotation (<code>2.5</code> for an <code>int</code>-annotated <code>__mul__</code>, <code>3 * m</code> for a class without the reflected method, ...). Python annotations convert nothing, so a silent Mojo conversion would change the meaning.</li>
+<li><strong>Measured</strong>: the <code>operators</code> sample gained <code>fee * 3</code>, <code>4 * fee</code>, <code>2 * fee + fee * 2</code>, <code>fee *= 10</code> and the float <code>0.5 * pos</code>; <strong>all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).</li>
+<li>Not done: <code>__hash__</code> (objects as dict keys), other operators such as <code>__truediv__</code>, dynamic dispatch.</li>
+</ul>
+<h2>2026-12-11 追記(27): 割り算・剰余・符号反転の特殊メソッド / Division, modulo and negation special methods</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>__truediv__</code>(<code>/</code>)・<code>__floordiv__</code>(<code>//</code>)・<code>__mod__</code>(<code>%</code>)と反射の <code>__rtruediv__</code>・<code>__rfloordiv__</code>・<code>__rmod__</code>、<code>/=</code>・<code>//=</code>・<code>%=</code>、単項の <code>__neg__</code>(<code>-obj</code>、新しいインスタンスを返すこと)に対応。メソッド内の数値の 0 除算は従来どおり Python と同じ文言の例外になる(見本で <code>bill // 0</code> を確認)。</li>
+<li><strong>拒否</strong>: <code>not obj</code> など、オブジェクトの真偽値(<code>__bool__</code>/<code>__len__</code> が要る)と、<code>__neg__</code> の無いクラスの <code>-obj</code>。</li>
+<li><strong>実測</strong>: 見本 <code>operators</code> に <code>//</code>・<code>%</code>・<code>-</code>・<code>-(bill // 4) + bill</code>・<code>/=</code>・float の <code>/</code>・0 除算の例外を足し、<strong>全25見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(生成形と拒否の試験を追加)。</li>
+<li>未対応: <code>__bool__</code>・<code>__hash__</code>(オブジェクトを辞書のキーに)、動的な振り分け。
+<strong>English</strong>:</li>
+<li>py2mojo: <code>__truediv__</code> (<code>/</code>), <code>__floordiv__</code> (<code>//</code>), <code>__mod__</code> (<code>%</code>) with the reflected <code>__rtruediv__</code>, <code>__rfloordiv__</code> and <code>__rmod__</code>, the forms <code>/=</code>, <code>//=</code> and <code>%=</code>, and unary <code>__neg__</code> (<code>-obj</code>, which must return a new instance) are supported. Division by zero inside such methods still raises with Python's text (checked with <code>bill // 0</code> in the sample).</li>
+<li><strong>Refused</strong>: the truth value of an object such as <code>not obj</code> (it would need <code>__bool__</code>/<code>__len__</code>), and <code>-obj</code> for a class without <code>__neg__</code>.</li>
+<li><strong>Measured</strong>: the <code>operators</code> sample gained <code>//</code>, <code>%</code>, <code>-</code>, <code>-(bill // 4) + bill</code>, <code>/=</code>, float <code>/</code> and the division-by-zero error; <strong>all 25 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>. RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests for the generated shape and the refusals added).</li>
+<li>Not done: <code>__bool__</code>, <code>__hash__</code> (objects as dict keys), dynamic dispatch.</li>
+</ul>
+<h2>2026-12-11 追記(28): オブジェクトの真偽値(<code>__bool__</code>・<code>__len__</code>) / Truth value of objects (<code>__bool__</code>, <code>__len__</code>)</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li>py2mojo: <code>if obj:</code>・<code>while obj:</code>・<code>not obj</code>・<code>x if obj else y</code> を、Python の規則どおりに変換する: <code>__bool__(self) -&gt; bool</code> があればそれ、無ければ <code>__len__() != 0</code>、どちらも無ければ常に真(生成形 <code>_known(obj, True)</code>)。<code>__bool__</code> の戻り値が <code>bool</code> でない定義は拒否。</li>
+<li><strong>実測</strong>: 新しい見本 <code>truthy</code>(<code>__bool__</code> の Account、<code>__len__</code> だけの Queue を <code>while q:</code> で空にする、どちらも無い Plain)を含む<strong>全26見本が実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(RMojo 本体は変更なし)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。</li>
+<li>見送り: <code>__hash__</code>(オブジェクトを辞書のキーに): Mojo の <code>Dict</code> のキーは <code>KeyElement</code>(ハッシュ・等価・コピー可)を満たす必要があり、Python の既定(同一性によるハッシュ)とも意味が違うため、設計が要る。動的な振り分けも引き続き見送り。
+<strong>English</strong>:</li>
+<li>py2mojo: <code>if obj:</code>, <code>while obj:</code>, <code>not obj</code> and <code>x if obj else y</code> follow Python's rule: <code>__bool__(self) -&gt; bool</code> if defined, else <code>__len__() != 0</code>, else always true (generated as <code>_known(obj, True)</code>). A <code>__bool__</code> whose return type is not <code>bool</code> is refused.</li>
+<li><strong>Measured</strong>: <strong>all 26 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>truthy</code> (an Account with <code>__bool__</code>, a Queue with only <code>__len__</code> emptied by <code>while q:</code>, and a Plain class with neither). RMojo itself is unchanged. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped.</li>
+<li>Deferred: <code>__hash__</code> (objects as dict keys): Mojo's <code>Dict</code> keys must satisfy <code>KeyElement</code> (hashable, equality-comparable, copyable), and Python's default (identity hashing) means something else, so it needs a design. Dynamic dispatch also remains deferred.</li>
+</ul>
+<h2>2026-12-11 追記(29): パス・クエリ引数の型変換(float・bool、pydantic の文字列規則) / Typed path and query parameters (float, bool, pydantic string rules)</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: パス・クエリ引数に <code>float</code>・<code>bool</code> を追加し、<code>int</code> も含めて pydantic の lax モードの「文字列から」の規則に合わせた(本物の FastAPI 0.166.0 で実測): 前後の空白、数字の間の <code>_</code>、<code>+7</code>・<code>.5</code>・<code>1.</code>(Python の <code>float()</code> の書き方)、int は整数値の float(<code>7.0</code>)も受ける。bool は <code>1/0/on/off/t/f/true/false/y/n/yes/no</code>(大文字小文字は問わない)。URL の <code>%XX</code> と、クエリの <code>+</code>(空白)を Starlette と同じく復号する。同じクエリ名が複数あれば最後が勝つ(Starlette の <code>QueryParams</code> と同じ。これまで最初が勝っていたのを修正)。</li>
+<li><strong>既存の食い違いの修正</strong>: これまで int の引数は符号つきの整数しか受けず、<code>7.0</code>・<code>&quot; 3 &quot;</code>・<code>1_0</code> を 422 にしていた(FastAPI は受ける)。</li>
+<li>未対応(明示的に止める): <code>%XX</code> で表した ASCII 以外の文字(例外になる)。<code>inf</code>/<code>nan</code> は FastAPI が応答を JSON にできず失敗するため見本から外した。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_params</code>(29要求)を含む<strong>全27見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(API の見本は本物の FastAPI の出力と比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。</li>
+<li>次: <code>Depends</code>、例外ハンドラー。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: path and query parameters may now be <code>float</code> or <code>bool</code>, and all of them, <code>int</code> included, follow pydantic's lax rules for strings (measured against the real FastAPI 0.166.0): surrounding spaces, <code>_</code> between digits, <code>+7</code>, <code>.5</code> and <code>1.</code> (Python <code>float()</code> spellings); an int also takes a whole float such as <code>7.0</code>. bool takes <code>1/0/on/off/t/f/true/false/y/n/yes/no</code> in any case. URL <code>%XX</code> escapes and <code>+</code> (space) in queries are decoded as Starlette does. When a query name repeats, the last one wins (as in Starlette's <code>QueryParams</code>; the converter used the first one).</li>
+<li><strong>Fix of an existing mismatch</strong>: int parameters used to accept only signed integers and answered 422 for <code>7.0</code>, <code>&quot; 3 &quot;</code> and <code>1_0</code>, which FastAPI accepts.</li>
+<li>Not supported (stopped explicitly): non-ASCII characters written as <code>%XX</code> (raises). <code>inf</code>/<code>nan</code> were left out of the sample because FastAPI fails to render them as JSON.</li>
+<li><strong>Measured</strong>: <strong>all 27 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_params</code> (29 requests); API samples are compared with the real FastAPI output. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.</li>
+<li>Next: <code>Depends</code>, exception handlers.</li>
+</ul>
+<h2>2026-12-11 追記(30): <code>Depends</code>(依存性) / <code>Depends</code> (dependencies)</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: <code>x: T = Depends(fn)</code> に対応。<code>fn</code> は素の関数で、引数はクエリ・パス引数(int/float/bool/str、既定値可)、戻り値は int/float/bool/str。<code>raise HTTPException(...)</code> で要求を止められる(生成コードでは目印つきの <code>Error</code> にし、経路側で応答に戻す)。</li>
+<li><strong>FastAPI と同じ順序</strong>(本物の FastAPI 0.166.0 で実測): 依存性を引数の順に先に解決し、各依存性は自分の引数を検証して、正しければ実行する(その HTTPException がそのまま応答)。検証の誤りはためておき、すべての依存性の後で 422。経路自身の引数はその後に検証する。そのため <code>/users/x/report</code>(経路の int が不正、token なし)は 422 ではなく依存性の 401、<code>token=bad&amp;limit=x</code> は 403 になる。同じ依存性を2回使っても1回だけ呼ぶ(FastAPI の既定のキャッシュ)。</li>
+<li><strong>拒否</strong>: 依存性の戻り値の型と引数の注釈が違う、依存性の引数が int/float/bool/str 以外、同じ名前が経路と依存性の両方の引数にある、未定義の関数、依存性の入れ子、<code>yield</code> を使う依存性・クラスの依存性。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_deps</code>(21要求: 既定値、lax の <code>2.0</code>、400/401/403/404、複数の依存性、依存性と経路の引数の誤りの順序)を含む<strong>全28見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(API の見本は本物の FastAPI の出力と比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(依存性の拒否の試験を追加)。RMojo 本体は変更なし。</li>
+<li>次: 例外ハンドラー(<code>@app.exception_handler</code>)。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: <code>x: T = Depends(fn)</code> is supported. <code>fn</code> is a plain function whose parameters are query/path parameters (int/float/bool/str, defaults allowed) and which returns int/float/bool/str. It may stop the request with <code>raise HTTPException(...)</code> (the generated code raises a marked <code>Error</code>, and the router turns it back into the response).</li>
+<li><strong>Same order as FastAPI</strong> (measured against the real FastAPI 0.166.0): dependencies are solved first, in parameter order; each validates its own parameters and runs if they are valid (its HTTPException is the response). Validation errors are collected and answered with 422 after all dependencies; the route's own parameters are validated afterwards. So <code>/users/x/report</code> (bad route int, no token) gives the dependency's 401 rather than 422, and <code>token=bad&amp;limit=x</code> gives 403. A dependency used twice runs once (FastAPI's default cache).</li>
+<li><strong>Refused</strong>: a parameter annotation that differs from the dependency's return type, dependency parameters other than int/float/bool/str, a name used by both the route and a dependency, unknown functions, nested dependencies, <code>yield</code> dependencies and class dependencies.</li>
+<li><strong>Measured</strong>: <strong>all 28 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_deps</code> (21 requests: defaults, the lax <code>2.0</code>, 400/401/403/404, several dependencies, the ordering of dependency and route parameter errors); API samples are compared with the real FastAPI output. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests for dependencies added). RMojo itself is unchanged.</li>
+<li>Next: exception handlers (<code>@app.exception_handler</code>).</li>
+</ul>
+<h2>2026-12-11 追記(31): 例外ハンドラー(<code>@app.exception_handler</code>) / Exception handlers (<code>@app.exception_handler</code>)</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: 自前の例外クラス(<code>class OutOfStock(ShopError): pass</code> のように <code>Exception</code> か自前の例外を親に持ち、本体は <code>pass</code>/docstring だけ)と、<code>@app.exception_handler(Cls)</code> の <code>def h(request: Request, exc: Cls): return JSONResponse(status_code=N, content={...})</code> に対応。経路・依存性・補助関数のどこで <code>raise Cls(&quot;…&quot;)</code> しても、Starlette と同じく<strong>例外の MRO をたどって最も近いハンドラー</strong>の応答になる(例: <code>Closed</code> は <code>ShopError</code> のハンドラー)。ハンドラーの中で使えるのは <code>str(exc)</code> と f-string の <code>{exc}</code>(どちらもメッセージ)だけ。</li>
+<li>生成コード: 例外は目印つきの <code>Error</code>(<code>!exc Cls メッセージ</code>)になり、経路関数の呼び出しを <code>try</code> で包み、<code>_route_err</code> がハンドラーへ振り分ける(依存性の HTTPException も同じ関数で扱う)。</li>
+<li><strong>拒否(意味を守るため)</strong>: 本体を持つ例外クラス、<code>exc.args</code> などの <code>str(exc)</code> 以外の使い方・<code>request</code> の使用、<code>JSONResponse(status_code=…, content=…)</code> 以外の戻り値、同じクラスへの2つのハンドラー、メッセージが str でない raise、依存性や例外ハンドラーのあるアプリでの <code>try</code>(<code>except Exception</code> が目印も捕まえてしまうため)。ハンドラーの無い自前の例外は、FastAPI と同じく処理されずに伝わる。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_handlers</code>(10要求: 親クラスへの振り分け、418・409・403、補助関数と依存性からの raise、HTTPException との併用、依存性の例外が経路の 422 より先、空メッセージ)を含む<strong>全29見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(API の見本は本物の FastAPI 0.166.0 の出力と比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(拒否の試験を追加)。RMojo 本体は変更なし。</li>
+<li>未対応: <code>HTTPException</code>・<code>RequestValidationError</code> のハンドラーの上書き、欄を持つ例外クラス、<code>Header()</code>・<code>Cookie()</code>、<code>yield</code> の依存性。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: custom exception classes (a parent that is <code>Exception</code> or another custom exception, and a body of only <code>pass</code>/docstring, such as <code>class OutOfStock(ShopError): pass</code>) and <code>@app.exception_handler(Cls)</code> with <code>def h(request: Request, exc: Cls): return JSONResponse(status_code=N, content={...})</code> are supported. Wherever <code>raise Cls(&quot;…&quot;)</code> happens (route, dependency or helper function), the response comes from <strong>the nearest handler along the exception's MRO</strong>, as in Starlette (for example <code>Closed</code> is answered by the <code>ShopError</code> handler). Inside a handler only <code>str(exc)</code> and <code>{exc}</code> in an f-string (both the message) may be used.</li>
+<li>Generated code: the exception becomes a marked <code>Error</code> (<code>!exc Cls message</code>); the call of the route function is wrapped in <code>try</code>, and <code>_route_err</code> dispatches to the handler (it also handles HTTPException from dependencies).</li>
+<li><strong>Refused (to keep the meaning)</strong>: exception classes with a body, uses of <code>exc</code> other than <code>str(exc)</code> (such as <code>exc.args</code>) and any use of <code>request</code>, return values other than <code>JSONResponse(status_code=…, content=…)</code>, two handlers for one class, raising with a non-str message, and <code>try</code> in an app with dependencies or exception handlers (<code>except Exception</code> would also catch the markers). A custom exception without a handler propagates unhandled, as in FastAPI.</li>
+<li><strong>Measured</strong>: <strong>all 29 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_handlers</code> (10 requests: dispatch to a parent class, 418/409/403, raising from a helper and a dependency, mixing with HTTPException, a dependency's exception winning over the route's 422, an empty message); API samples are compared with the real FastAPI 0.166.0 output. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests added). RMojo itself is unchanged.</li>
+<li>Not done: overriding the handlers of <code>HTTPException</code> or <code>RequestValidationError</code>, exception classes with fields, <code>Header()</code>/<code>Cookie()</code>, <code>yield</code> dependencies.</li>
+</ul>
+<h2>2026-12-11 追記(32): <code>Header()</code> と <code>Cookie()</code> / <code>Header()</code> and <code>Cookie()</code></h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: 経路と依存性の引数で <code>x: T = Header()</code>・<code>Header(&quot;既定&quot;)</code>・<code>Cookie()</code>・<code>Cookie(default=…)</code> に対応(T は int/float/bool/str、値はクエリと同じ pydantic の文字列規則)。ヘッダー名は FastAPI と同じく <code>x_api_key</code> → <code>x-api-key</code>(大文字小文字は問わない)。Cookie は Starlette の <code>cookie_parser</code> と同じく <code>;</code> で区切り、前後の空白を除き、同じ名前は最後が勝つ。必須の欠落・型違いは 422。依存性で API キーを調べる形(401)も使える。</li>
+<li>見本の書き方: <code>REQUESTS</code> の4つ目にヘッダーの辞書 <code>(&quot;GET&quot;, &quot;/secret&quot;, &quot;&quot;, {&quot;X-API-Key&quot;: &quot;k-123&quot;})</code>。<code>handle</code> はヘッダーを使うアプリでだけ <code>headers</code> 引数を持つ。<code>ref_fastapi.py</code> も4つ目を TestClient に渡す。</li>
+<li><strong>拒否</strong>: <code>alias</code>・<code>convert_underscores</code> などの <code>Header()</code>/<code>Cookie()</code> の他の引数、<code>None</code> の既定値(Optional)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_headers</code>(14要求: 既定値、bool の <code>yes</code>、空白つきの int、Cookie の複数・空白・重複、必須欠落、依存性の 401)を含む<strong>全30見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(API の見本は本物の FastAPI 0.166.0 の出力と比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。</li>
+<li>次: <code>%XX</code> の ASCII 以外、HTTPException ハンドラーの上書き、<code>yield</code> の依存性。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: route and dependency parameters may use <code>x: T = Header()</code>, <code>Header(&quot;default&quot;)</code>, <code>Cookie()</code> and <code>Cookie(default=…)</code> (T is int/float/bool/str; values follow the same pydantic string rules as queries). Header names map as in FastAPI, <code>x_api_key</code> → <code>x-api-key</code>, in any case. Cookies follow Starlette's <code>cookie_parser</code>: split on <code>;</code>, stripped, last duplicate wins. A missing required value or a wrong type gives 422. Checking an API key in a dependency (401) works.</li>
+<li>Sample format: the fourth item of a <code>REQUESTS</code> entry is a header dict, <code>(&quot;GET&quot;, &quot;/secret&quot;, &quot;&quot;, {&quot;X-API-Key&quot;: &quot;k-123&quot;})</code>. <code>handle</code> takes a <code>headers</code> argument only in apps that use headers. <code>ref_fastapi.py</code> passes the fourth item to TestClient.</li>
+<li><strong>Refused</strong>: other <code>Header()</code>/<code>Cookie()</code> arguments such as <code>alias</code> and <code>convert_underscores</code>, and <code>None</code> defaults (Optional).</li>
+<li><strong>Measured</strong>: <strong>all 30 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_headers</code> (14 requests: defaults, bool <code>yes</code>, an int with spaces, several/spaced/duplicate cookies, missing required values, a dependency's 401); API samples are compared with the real FastAPI 0.166.0 output. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.</li>
+<li>Next: non-ASCII <code>%XX</code>, overriding the HTTPException handler, <code>yield</code> dependencies.</li>
+</ul>
+<h2>2026-12-11 追記(33): <code>%XX</code> で書いた ASCII 以外の文字 / Non-ASCII characters written as <code>%XX</code></h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: パス・クエリの <code>%XX</code> を UTF-8 のバイト列として復号するようにした(<code>J%C3%BCrgen</code> → <code>Jürgen</code>、<code>%E6%9D%B1%E4%BA%AC</code> → <code>東京</code>、4バイトの絵文字も)。Mojo と RMojo の両方で動くよう、バイト列を手で UTF-8 として読み、コードポイントごとに <code>chr</code> で文字にする。パスの <code>+</code> は <code>+</code> のまま、クエリの <code>+</code> は空白(Starlette と同じ)。</li>
+<li>不正な UTF-8(Starlette は U+FFFD に置き換える)は未対応で、変換後のコードが例外で止まる(黙って違う文字にはしない)。</li>
+<li>実装の注意(実測で発見): 値を入れずに <code>var n: Int</code> と宣言する形は RMojo が読めず、全 API 見本が DIFF になった。補助関数 <code>_u8more</code> で先頭バイトから長さを返す形にした。</li>
+<li><strong>実測</strong>: 見本 <code>api_params</code> に5要求(ウムラウト、漢字、絵文字、<code>%41%42</code>・<code>%25</code>、パスの <code>+</code>)を足し、<strong>全30見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(本物の FastAPI 0.166.0 の出力と比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: <code>%XX</code> escapes in paths and queries are now decoded as UTF-8 bytes (<code>J%C3%BCrgen</code> → <code>Jürgen</code>, <code>%E6%9D%B1%E4%BA%AC</code> → <code>東京</code>, four-byte emoji too). So that it runs on both Mojo and RMojo, the bytes are read as UTF-8 by hand and each code point becomes a character with <code>chr</code>. <code>+</code> stays <code>+</code> in a path and is a space in a query, as in Starlette.</li>
+<li>Invalid UTF-8 (Starlette replaces it with U+FFFD) is not supported: the generated code raises instead of producing different text.</li>
+<li>Implementation note (found by measurement): RMojo cannot read a declaration without a value such as <code>var n: Int</code>, which made every API sample DIFF there; the helper <code>_u8more</code> now returns the length from the lead byte.</li>
+<li><strong>Measured</strong>: the <code>api_params</code> sample gained 5 requests (umlaut, kanji, emoji, <code>%41%42</code> and <code>%25</code>, <code>+</code> in a path); <strong>all 30 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong> (compared with the real FastAPI 0.166.0 output). <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.</li>
+</ul>
+<h2>2026-12-11 追記(34): HTTPException ハンドラーの上書き / Overriding the HTTPException handler</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: <code>@app.exception_handler(HTTPException)</code>(FastAPI の)と <code>@app.exception_handler(StarletteHTTPException)</code>(<code>from starlette.exceptions import HTTPException as StarletteHTTPException</code>)に対応。ハンドラーは <code>exc.status_code</code>(int、式の中で自由に使える)と <code>exc.detail</code>(応答の <code>content</code> の辞書の値としてだけ。str・int などの JSON をそのまま写す)を使い、<code>JSONResponse(status_code=式, content={...})</code> を返す。</li>
+<li><strong>FastAPI と同じ範囲</strong>(実測): FastAPI の <code>HTTPException</code> へのハンドラーは、経路と依存性の <code>raise HTTPException</code> だけを受ける。経路が見つからない 404・メソッド違いの 405 は Starlette の HTTPException なので、Starlette の側に登録したハンドラーだけが受ける(<code>api_httpexc2</code> で FastAPI 側の登録だけなら 404/405 は既定の <code>{&quot;detail&quot;:…}</code> のまま、<code>api_httpexc</code> で Starlette 側なら上書きされることを確認)。422(検証エラー)は別の例外なので変わらない。</li>
+<li><strong>既存の不具合を修正</strong>: 依存性だけがクエリ引数を使う経路で、生成コードがクエリ文字列の変数 <code>qs</code> を宣言せず、Mojo がコンパイルエラーになっていた(新しい見本で発見)。</li>
+<li><strong>拒否</strong>: <code>exc.detail</code> を辞書の値以外で使う(比較・連結など。中身は JSON の文字列なので意味が変わる)、<code>str(exc)</code>、<code>request</code> の使用。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_httpexc</code>(8要求)・<code>api_httpexc2</code>(4要求)を含む<strong>全32見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(本物の FastAPI 0.166.0 の出力と比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(拒否の試験を追加)。RMojo 本体は変更なし。</li>
+<li>次: <code>yield</code> の依存性。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: <code>@app.exception_handler(HTTPException)</code> (FastAPI's) and <code>@app.exception_handler(StarletteHTTPException)</code> (<code>from starlette.exceptions import HTTPException as StarletteHTTPException</code>) are supported. The handler may use <code>exc.status_code</code> (an int, usable in any expression) and <code>exc.detail</code> (only as a value in the response's <code>content</code> dict; its JSON, str or int, is copied as is), and returns <code>JSONResponse(status_code=expr, content={...})</code>.</li>
+<li><strong>Same scope as FastAPI</strong> (measured): a handler for FastAPI's <code>HTTPException</code> only receives <code>raise HTTPException</code> from routes and dependencies. Routing's 404 (no route) and 405 (wrong method) are Starlette's HTTPException, so only a handler registered for Starlette's class receives them (<code>api_httpexc2</code>, registered for FastAPI's class, keeps the default <code>{&quot;detail&quot;:…}</code> for 404/405; <code>api_httpexc</code>, registered for Starlette's, overrides them). 422 (validation) is a different exception and stays unchanged.</li>
+<li><strong>Fix of an existing bug</strong>: when only a dependency used query parameters, the generated code did not declare the query string variable <code>qs</code>, and Mojo failed to compile (found with the new sample).</li>
+<li><strong>Refused</strong>: using <code>exc.detail</code> other than as a dict value (comparing, concatenating, ...; it holds JSON text, so the meaning would change), <code>str(exc)</code>, and any use of <code>request</code>.</li>
+<li><strong>Measured</strong>: <strong>all 32 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_httpexc</code> (8 requests) and <code>api_httpexc2</code> (4 requests), compared with the real FastAPI 0.166.0 output. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests added). RMojo itself is unchanged.</li>
+<li>Next: <code>yield</code> dependencies.</li>
+</ul>
+<h2>2026-12-11 追記(35): <code>yield</code> の依存性 / <code>yield</code> dependencies</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><code>fastapi2mojo.py</code>: <code>def d(...) -&gt; Iterator[T]</code>(<code>collections.abc</code>/<code>typing</code>)または <code>-&gt; Generator[T, None, None]</code> で、<strong>最後の文が <code>yield 値</code> 1つ</strong>の依存性に対応。<code>yield</code> の値が依存性の値になり、その前の <code>raise HTTPException</code> も通常の依存性と同じく応答になる。</li>
+<li><strong>拒否(正直な限界)</strong>: <code>yield</code> の後の処理(<code>try/finally</code> での後片付けを含む)。FastAPI は後片付けを応答の後に実行し、ここで比べている応答には現れないため、その意味(資源の解放など)を Mojo 側で守る形がまだ無い。<code>yield</code> が2つ以上、<code>Iterator</code>/<code>Generator</code> 以外の注釈も拒否。</li>
+<li><strong>実測</strong>: 見本 <code>api_deps</code> に <code>yield</code> の依存性2つ(<code>Iterator[str]</code> で 423 を返す形、<code>Generator[int, None, None]</code>)と4要求を足し、<strong>全32見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(本物の FastAPI 0.166.0 の出力と比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(拒否の試験を追加)。RMojo 本体は変更なし。</li>
+<li>これで依頼の4項目(Header/Cookie、<code>%XX</code> の ASCII 以外、HTTPException ハンドラーの上書き、<code>yield</code> の依存性)を終えた。残り: <code>yield</code> の後片付け、不正な UTF-8 の <code>%XX</code>(U+FFFD)、<code>RequestValidationError</code> のハンドラー、欄を持つ例外クラス。
+<strong>English</strong>:</li>
+<li><code>fastapi2mojo.py</code>: dependencies declared <code>-&gt; Iterator[T]</code> (<code>collections.abc</code>/<code>typing</code>) or <code>-&gt; Generator[T, None, None]</code> whose <strong>last statement is a single <code>yield value</code></strong> are supported. The yielded value is the dependency's value, and a <code>raise HTTPException</code> before it becomes the response, as with ordinary dependencies.</li>
+<li><strong>Refused (an honest limit)</strong>: anything after the <code>yield</code>, including <code>try/finally</code> cleanup. FastAPI runs cleanup after the response, so it never shows in the responses compared here, and there is no Mojo-side form yet that keeps its meaning (releasing resources and so on). Several <code>yield</code>s and annotations other than <code>Iterator</code>/<code>Generator</code> are refused too.</li>
+<li><strong>Measured</strong>: the <code>api_deps</code> sample gained two <code>yield</code> dependencies (an <code>Iterator[str]</code> that can answer 423, and a <code>Generator[int, None, None]</code>) and 4 requests; <strong>all 32 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong> (compared with the real FastAPI 0.166.0 output). <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (refusal tests added). RMojo itself is unchanged.</li>
+<li>This completes the four requested items (Header/Cookie, non-ASCII <code>%XX</code>, overriding the HTTPException handler, <code>yield</code> dependencies). Remaining: cleanup after <code>yield</code>, invalid UTF-8 in <code>%XX</code> (U+FFFD), a <code>RequestValidationError</code> handler, exception classes with fields.</li>
+</ul>
+<h2>2026-12-11 追記(36): 不正な UTF-8 の U+FFFD、<code>RequestValidationError</code> ハンドラー、<code>yield</code> の後片付け / U+FFFD for invalid UTF-8, a <code>RequestValidationError</code> handler, cleanup after <code>yield</code></h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><strong>不正な UTF-8</strong>: <code>%XX</code> の復号で、不正なバイト列を CPython の <code>errors=&quot;replace&quot;</code> と同じ規則(最大の正しい前置部分ごとに U+FFFD 1つ、始まりにならないバイトは1バイトごと、2バイト目の範囲は先頭バイトで変わる)で U+FFFD にする(これまでは例外で止めていた)。見本 <code>api_params</code> に <code>a%FFb%C3</code>・途中で切れた漢字・サロゲート(<code>%ED%A0%80</code>)・冗長な表現(<code>%C0%AF</code>・<code>%E0%80%AF</code>)・U+10FFFF 超(<code>%F4%90…</code>)・パスの <code>%C3%28</code> を足し、本物の FastAPI と一致。</li>
+<li><strong><code>RequestValidationError</code> ハンドラー</strong>: <code>@app.exception_handler(RequestValidationError)</code> で 422 の代わりの応答(<code>JSONResponse(status_code=…, content=…)</code>)を返せる。経路・クエリ・ヘッダー・本文・依存性の引数の検証エラーと壊れた JSON のすべてが対象(FastAPI と同じ)。<code>exc.errors()</code> の中身は再現しないため、ハンドラーで <code>exc</code>・<code>request</code> を使う形は拒否。</li>
+<li><strong><code>yield</code> の後片付け</strong>: <code>…; yield v; 後の処理</code> と <code>…; try: yield v / finally: 後片付け; 後の処理</code> に対応。<strong>FastAPI と同じ規則で実行</strong>(本物の FastAPI 0.166.0 で実測): 成功時は依存性の新しい順に <code>finally</code> → 後の処理、経路の <code>HTTPException</code>・後の依存性の例外・検証エラー(422)のときは <code>finally</code> だけ。どれも応答がクライアントに届く前に動く。生成コードは依存性ごとに <code>d__finally</code>・<code>d__after</code> 関数を作り、経路の各 <code>return</code> の前で「始まった依存性」だけを呼ぶ。後片付けで使えるのは依存性の引数と <code>yield</code> した名前だけ(他のローカル変数・<code>raise</code>・<code>return</code>・<code>try</code> は拒否)。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_invalid</code>(8要求)・<code>api_cleanup</code>(7要求、<code>print</code> の順序まで比較)を含む<strong>全34見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(API の見本は本物の FastAPI の出力と比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功(試験を更新)。RMojo 本体は変更なし。</li>
+<li>残り: 欄を持つ例外クラス、<code>exc.errors()</code> の再現、後片付けでのローカル変数。
+<strong>English</strong>:</li>
+<li><strong>Invalid UTF-8</strong>: <code>%XX</code> decoding now turns invalid bytes into U+FFFD by CPython's <code>errors=&quot;replace&quot;</code> rule (one U+FFFD per maximal valid prefix, one per byte that cannot start a character, second-byte ranges depending on the lead byte) instead of raising. The <code>api_params</code> sample gained <code>a%FFb%C3</code>, a truncated kanji, a surrogate (<code>%ED%A0%80</code>), overlong forms (<code>%C0%AF</code>, <code>%E0%80%AF</code>), a code point above U+10FFFF (<code>%F4%90…</code>) and <code>%C3%28</code> in a path, all matching the real FastAPI.</li>
+<li><strong><code>RequestValidationError</code> handler</strong>: <code>@app.exception_handler(RequestValidationError)</code> can answer instead of 422 (<code>JSONResponse(status_code=…, content=…)</code>). It covers every validation error of path, query, header, body and dependency parameters, and malformed JSON, as FastAPI does. <code>exc.errors()</code> is not reproduced, so a handler using <code>exc</code> or <code>request</code> is refused.</li>
+<li><strong>Cleanup after <code>yield</code></strong>: <code>…; yield v; AFTER</code> and <code>…; try: yield v / finally: FIN; AFTER</code> are supported and <strong>run by FastAPI's rules</strong> (measured against the real FastAPI 0.166.0): on success, <code>FIN</code> then <code>AFTER</code>, newest dependency first; on a route <code>HTTPException</code>, a later dependency's exception or a validation error (422), only <code>FIN</code>. All of it runs before the response reaches the client. The generated code builds <code>d__finally</code> and <code>d__after</code> functions per dependency and calls them, for the dependencies that started, before every <code>return</code> of the route. Cleanup may use only the dependency's parameters and the yielded name (other locals, <code>raise</code>, <code>return</code> and <code>try</code> are refused).</li>
+<li><strong>Measured</strong>: <strong>all 34 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_invalid</code> (8 requests) and <code>api_cleanup</code> (7 requests, <code>print</code> order compared too); API samples are compared with the real FastAPI output. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped (tests updated). RMojo itself is unchanged.</li>
+<li>Remaining: exception classes with fields, reproducing <code>exc.errors()</code>, other locals in cleanup.</li>
+</ul>
+<h2>2026-12-11 追記(37): 欄つき例外、<code>exc.errors()</code>・422 本文の再現、後片付けでのローカル変数 / Exceptions with fields, reproducing <code>exc.errors()</code> and 422 bodies, locals in cleanup</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><strong>欄つき例外</strong>: <code>class LowStock(ShopError): def __init__(self, item: str, left: int, price: float): super().__init__(f&quot;…&quot;); self.item = item …</code> に対応(引数は int/float/str/bool、<code>super().__init__(メッセージ)</code> で始まり、その後は <code>self.欄 = 引数</code> だけ)。<code>raise LowStock(name, qty - 1, price=2.5)</code> は位置・名前つきの引数を Python と同じく書いた順に評価する。ハンドラーでは <code>exc.item</code> などの欄と <code>str(exc)</code> を使える。生成コードはメッセージと欄の値を <code>chr(31)</code> で区切って目印つきの <code>Error</code> に入れ、ハンドラー側で <code>_xpart</code> で取り出す。欄つき例外を親にする例外は拒否。</li>
+<li><strong><code>exc.errors()</code> と 422 本文</strong>: 本文モデルの無いアプリでは、パス・クエリ・ヘッダー・Cookie・依存性の引数の検証エラーを、FastAPI と同じ <code>{&quot;detail&quot;:[{&quot;type&quot;,&quot;loc&quot;,&quot;msg&quot;,&quot;input&quot;}…]}</code> で返す(<code>int_parsing</code>・<code>float_parsing</code>・<code>bool_parsing</code>・<code>missing</code>)。並びも実測どおり(依存性ごとに、その後に経路の引数。どちらも パス→クエリ→ヘッダー→Cookie の順)。<code>RequestValidationError</code> ハンドラーは <code>content</code> の辞書の値として <code>exc.errors()</code> を使える。本文モデルのあるアプリでの <code>exc.errors()</code> は拒否(本文の誤りの詳細は未再現。そのため本文モデルのあるアプリの 422 は従来どおり状態だけ比べる)。</li>
+<li><strong>後片付けのローカル変数</strong>: <code>yield</code> の前に最上位で代入した int/float/str/bool のローカル変数を、後片付けで使える(依存性が <code>List[String]</code> の出力引数で値を渡す。RMojo は <code>mut</code> のスカラー引数を書き戻さないことを実測で見つけたため、この形にした)。リストなど他の型は拒否。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_errors</code>(4要求、<code>exc.errors()</code>)と、欄つき例外2つを足した <code>api_handlers</code>、ローカル変数を使う <code>api_cleanup</code> を含む<strong>全35見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(本物の FastAPI 0.166.0 と比較。本文モデルの無い API 見本は 422 の本文まで比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。</li>
+<li>未対応: 本文の検証エラーの詳細、<code>float</code> の <code>inf</code>/<code>nan</code>、ASCII 以外のヘッダー値。
+<strong>English</strong>:</li>
+<li><strong>Exceptions with fields</strong>: <code>class LowStock(ShopError): def __init__(self, item: str, left: int, price: float): super().__init__(f&quot;…&quot;); self.item = item …</code> is supported (int/float/str/bool parameters; it must start with <code>super().__init__(message)</code> followed only by <code>self.field = parameter</code>). <code>raise LowStock(name, qty - 1, price=2.5)</code> evaluates positional and keyword arguments in source order, as Python does. Handlers may use the fields (<code>exc.item</code> …) and <code>str(exc)</code>. The generated code packs the message and the field values, separated by <code>chr(31)</code>, into the marked <code>Error</code>, and the handler reads them back with <code>_xpart</code>. Deriving from an exception with fields is refused.</li>
+<li><strong><code>exc.errors()</code> and 422 bodies</strong>: in apps without body models, validation errors of path, query, header, cookie and dependency parameters are answered as FastAPI does, <code>{&quot;detail&quot;:[{&quot;type&quot;,&quot;loc&quot;,&quot;msg&quot;,&quot;input&quot;}…]}</code> (<code>int_parsing</code>, <code>float_parsing</code>, <code>bool_parsing</code>, <code>missing</code>), in the measured order (per dependency, then the route's parameters, each path → query → header → cookie). A <code>RequestValidationError</code> handler may use <code>exc.errors()</code> as a value of its <code>content</code> dict. <code>exc.errors()</code> in an app with body models is refused (body error details are not reproduced, so 422 bodies of such apps are still compared by status only).</li>
+<li><strong>Locals in cleanup</strong>: int/float/str/bool locals assigned at the top level before <code>yield</code> may be used in cleanup; the dependency hands them out through a <code>List[String]</code> output argument (measurement showed RMojo does not write back <code>mut</code> scalar arguments, hence this form). Other types such as lists are refused.</li>
+<li><strong>Measured</strong>: <strong>all 35 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_errors</code> (4 requests, <code>exc.errors()</code>), <code>api_handlers</code> with two exceptions with fields, and <code>api_cleanup</code> using locals; compared with the real FastAPI 0.166.0, with 422 bodies compared in full for API samples without body models. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.</li>
+<li>Not done: details of body validation errors, <code>inf</code>/<code>nan</code> floats, non-ASCII header values.</li>
+</ul>
+<h2>2026-12-11 追記(38): 本文の検証エラーの詳細、float の inf/nan、ASCII 以外のヘッダー / Body validation error details, inf/nan floats, non-ASCII headers</h2>
+<p><strong>日本語</strong>:</p>
+<ul>
+<li><strong>本文の検証エラー</strong>: 本文モデルのあるアプリでも、422 の本文を FastAPI と同じ <code>detail</code> の一覧で返す(パス・クエリ・ヘッダー・Cookie・依存性の誤りの後に本文の誤り)。実測した種類: <code>missing</code>(入力は欄を含むオブジェクト全体)、<code>int_parsing</code>・<code>int_from_float</code>・<code>int_type</code>、<code>float_parsing</code>・<code>float_type</code>、<code>string_type</code>、<code>bool_parsing</code>・<code>bool_type</code>(小数部のある数は <code>bool_type</code>)、<code>list_type</code> とリスト要素(<code>loc</code> に添字)、入れ子のモデルの <code>missing</code>・<code>model_attributes_type</code>、本文が無い(<code>[&quot;body&quot;]</code> の <code>missing</code>)・オブジェクト以外。<code>input</code> は Python の <code>json.dumps</code> と同じ形に書き直す(空白を詰め、<code>1e2</code> → <code>100.0</code>、<code>-0</code> → <code>0</code>、ASCII 以外はそのまま)。<code>exc.errors()</code> も本文モデルのあるアプリで使える。</li>
+<li><strong>未対応(正直な限界)</strong>: 壊れた JSON(<code>json_invalid</code>)は Python の <code>json</code> のエラー文と位置を再現しないため、両側とも <code>422 !json_invalid</code> という種類だけで比べる。重複したキー、2^53 を超える整数の欄も未対応。</li>
+<li><strong>float の inf/nan</strong>: パス・クエリ・ヘッダーと本文の文字列で <code>inf</code>・<code>-Infinity</code>・<code>nan</code>・<code>&quot; INF &quot;</code>・<code>in_f</code> などを pydantic と同じく受け、本文の生の <code>Infinity</code>・<code>-Infinity</code>・<code>NaN</code>・<code>1e400</code> も受ける。応答に inf/nan が入ると FastAPI は JSON にできず <code>500 Internal Server Error</code> になるので、生成コードも同じ応答を返す(422 の <code>input</code> に inf が入る場合も 500。実測どおり)。比較側は TestClient の <code>raise_server_exceptions=False</code> で 500 も応答として記録する。</li>
+<li><strong>ASCII 以外のヘッダー</strong>: Starlette はヘッダーのバイト列を latin-1 として読む(<code>café</code> は <code>cafÃ©</code>)。生成コードも同じに読む(<code>_latin1</code>)。比較側は値を UTF-8 のバイト列で送る(httpx は ASCII 以外の文字列を送れないため)。実 Mojo が文字の途中で切って異常終了していた原因(<code>_find</code> が1バイトずつ文字列を切っていた)も、バイトで比べる形に直した。</li>
+<li><strong>実測</strong>: 新しい見本 <code>api_bodyerr</code>(20要求)・<code>api_inf</code>(19要求)・<code>api_hdr</code>(3要求)を含む<strong>全38見本が、実 Mojo(WSL Mojo 1.2.0)と RMojo の両方で MATCH</strong>(本物の FastAPI 0.166.0 と比較。422 の本文もすべて比較)。<code>test_py2mojo.py</code> は WSL 3.12 で全件成功、Windows 3.14 ではゴールデン1件を飛ばして成功。RMojo 本体は変更なし。
+<strong>English</strong>:</li>
+<li><strong>Body validation errors</strong>: apps with body models now answer 422 with FastAPI's <code>detail</code> list too (body errors after path, query, header, cookie and dependency errors). Measured kinds: <code>missing</code> (input is the whole enclosing object), <code>int_parsing</code>, <code>int_from_float</code>, <code>int_type</code>, <code>float_parsing</code>, <code>float_type</code>, <code>string_type</code>, <code>bool_parsing</code>, <code>bool_type</code> (numbers with a fraction give <code>bool_type</code>), <code>list_type</code> and list items (index in <code>loc</code>), <code>missing</code> and <code>model_attributes_type</code> for nested models, a missing body (<code>missing</code> at <code>[&quot;body&quot;]</code>) and non-object bodies. <code>input</code> is rewritten as Python's <code>json.dumps</code> would write it (compact, <code>1e2</code> → <code>100.0</code>, <code>-0</code> → <code>0</code>, non-ASCII kept). <code>exc.errors()</code> works in apps with body models as well.</li>
+<li><strong>Not done (honest limits)</strong>: malformed JSON (<code>json_invalid</code>): Python's <code>json</code> error text and position are not reproduced, so both sides compare only the kind, <code>422 !json_invalid</code>. Duplicate keys and int fields above 2^53 are not handled.</li>
+<li><strong>inf/nan floats</strong>: path, query, header and quoted body values accept <code>inf</code>, <code>-Infinity</code>, <code>nan</code>, <code>&quot; INF &quot;</code>, <code>in_f</code> and so on, as pydantic does, and raw body <code>Infinity</code>, <code>-Infinity</code>, <code>NaN</code> and <code>1e400</code> are accepted too. FastAPI cannot render inf/nan as JSON and answers <code>500 Internal Server Error</code>; the generated code does the same (also when a 422 <code>input</code> would contain inf, as measured). The reference uses TestClient's <code>raise_server_exceptions=False</code> so a 500 is recorded as a response.</li>
+<li><strong>Non-ASCII headers</strong>: Starlette reads header bytes as latin-1 (<code>café</code> becomes <code>cafÃ©</code>), and so does the generated code (<code>_latin1</code>). The reference sends values as UTF-8 bytes (httpx refuses non-ASCII str). The real-Mojo crash (a text slice ending inside a character) came from <code>_find</code> slicing one byte at a time; it now compares bytes.</li>
+<li><strong>Measured</strong>: <strong>all 38 samples MATCH on both real Mojo (WSL, Mojo 1.2.0) and RMojo</strong>, including the new <code>api_bodyerr</code> (20 requests), <code>api_inf</code> (19) and <code>api_hdr</code> (3); compared with the real FastAPI 0.166.0, 422 bodies included everywhere. <code>test_py2mojo.py</code> passes fully under WSL 3.12, and under Windows 3.14 with one golden test skipped. RMojo itself is unchanged.</li>
+</ul>
+<h2>2026-12-11 追記: 重複キーと \u 表記キー / Duplicate and escaped JSON keys</h2>
+<p>日本語: fastapi2mojo で、\u 表記のキーを認識し、重複キーは最初の位置・最後の値にした(本物の FastAPI と同じ)。見本 api_dupkey を追加。実測: 全39本が実 Mojo と RMojo(release を作り直し)の両方で一致、変換器テスト13件成功。次: json_invalid の文言、2^53 を超える整数。
+English: fastapi2mojo matches escaped keys and keeps duplicate keys at their first position with the last value, like FastAPI (api_dupkey). Measured: all 39 samples match on both real Mojo and a rebuilt RMojo; 13 converter tests pass. Next: json_invalid wording, ints above 2^53.
+再開 / Resume: aon-co-jp/RMojo の PORTING.md 末尾の「次」を確認なしで進める。実測してから完了、秘密は書かない、新RESTなし、返答は日本語のみ。 / Continue the next items at the end of RMojo PORTING.md; verify before done.</p>
+<h2>2026-12-12 追記: json_invalid の詳細(エラー文と文字位置) / json_invalid detail</h2>
+<p>日本語: fastapi2mojo が、壊れた JSON の 422 を本物の FastAPI と同じ詳細(Python json のエラー文と文字位置、BOM 付きも)で返す。見本 api_badjson(25件)を追加。実測: 実 Mojo で全40本一致、RMojo(rmojo run)も40本一致、単体13件成功。未確認: 2^53 超の整数。
+English: fastapi2mojo now answers malformed JSON with FastAPI's exact 422 detail (Python json message and character position, BOM handled); sample api_badjson (25 requests) added. Measured: 40/40 match on real Mojo and on RMojo, 13 unit tests pass. Unverified: integers above 2^53.
+再開 / Resume: aon-co-jp/RMojo の PORTING.md 末尾を読み、2^53 超の整数や他言語変換を確認なしで進める。実測してから完了、秘密なし、新RESTなし、日本語のみ。</p>
+<h2>2026-12-12 追記: 64ビットを超える整数の調査 / Integers beyond 64 bits (measured limit)</h2>
+<p>日本語: 実 FastAPI は Python の多倍長整数で答える(例 /n/4611686018427387904 の twice=9223372036854775808、20桁超の値も可)。Mojo の Int は64ビットで、2倍の桁あふれは -9223372036854775808 に回り、9223372036854775808 の解析は例外になる(実測)。再現には多倍長整数の実装が要るため未対応=既知の制限(見本は追加せず)。次は多倍長整数の最小実装(加減乗・文字列変換)か、範囲外の入力を 422/明示エラーで拒否する案。
+English: Real FastAPI answers with Python big integers (e.g. twice=9223372036854775808, even 30-digit values). Mojo's Int is 64-bit: doubling wraps to -9223372036854775808 and parsing 9223372036854775808 raises (measured). Matching needs a big-integer implementation, so this is a known limit (no sample added). Next: a minimal big-int (add/sub/mul/to-string) or explicit rejection of out-of-range input.
+再開 / Resume: RMojo の PORTING.md 末尾を読み、多倍長整数か他言語変換を確認なしで進める。実測してから完了、秘密なし、新RESTなし、日本語のみ。</p>
+<h2>2026-12-16 追記: 2^53 を超える整数の欄(64ビットの範囲内) / Int fields above 2^53 (within 64 bits)</h2>
+<p>日本語: fastapi2mojo の int 欄を pydantic の実測に合わせた。(1) 文字列は符号と数字(桁の間の <code>_</code> は1つずつ)と <code>.000…</code> だけを受け、桁をそのまま使う(<code>&quot;9007199254740993.0&quot;</code> は丸めない。<code>&quot;1e2&quot;</code>・<code>&quot;1.&quot;</code>・<code>&quot;.0&quot;</code>・<code>&quot;1.0_0&quot;</code> は <code>int_parsing</code>)。(2) JSON の小数は整数値で |f| &lt; 2^63 なら受ける(<code>1e17</code> は 200)。2^63 以上は <code>int_parsing_size</code>、<code>NaN</code>・<code>Infinity</code> は <code>finite_number</code>。(3) RMojo 本体の <code>int()</code> が 9.2e18 以上の小数を拒否していたのを、64ビット整数の全範囲に直した。実測: 見本 <code>api_jsonerr</code> を追加し、実 Mojo と RMojo で全41見本が本物の FastAPI と一致、変換器テスト13件と <code>cargo test -p rmojo</code> は成功(ワークスペース全体の <code>cargo test</code> は兄弟クレート <code>open-cpu</code> のリンクエラー 1104 で未確認)。64ビットを超える整数は引き続き未対応。
+English: int fields in fastapi2mojo now follow measured pydantic behavior. (1) Strings accept only a sign, digits (single <code>_</code> between digits) and a <code>.000…</code> tail, and keep the exact digits (<code>&quot;9007199254740993.0&quot;</code> is not rounded; <code>&quot;1e2&quot;</code>, <code>&quot;1.&quot;</code>, <code>&quot;.0&quot;</code>, <code>&quot;1.0_0&quot;</code> give <code>int_parsing</code>). (2) JSON floats with an integral value are accepted when |f| &lt; 2^63 (<code>1e17</code> is 200); 2^63 and above give <code>int_parsing_size</code>, and <code>NaN</code>/<code>Infinity</code> give <code>finite_number</code>. (3) RMojo's <code>int()</code> rejected floats of 9.2e18 and above; it now covers the whole 64-bit range. Measured: sample <code>api_jsonerr</code> added; all 41 samples match real FastAPI on real Mojo and RMojo; 13 converter tests and <code>cargo test -p rmojo</code> pass (a workspace-wide <code>cargo test</code> is unverified: link error 1104 in the sibling crate <code>open-cpu</code>). Integers beyond 64 bits are still unsupported.</p>
+<h2>2026-12-16 / Compatibility checks / 互換性検証</h2>
+<p>The native interpreter links RFaRea from a pinned Git commit. Five tests pass on Windows, covering RFastAPI and RFaRea including aliases, text escaping and grid bounds.</p>
+<p>ネイティブインタープリターから固定した Git コミットの RFaRea を利用します。Windows で RFastAPI と RFaRea の別名、文字列のエスケープ、グリッドの境界値など5件が合格しました。</p>
+<pre><code class="language-sh">cargo test --locked --test native_module
+</code></pre>
+<h2>2026-12-16 / Work paused / 作業停止時点の記録</h2>
+<p>At <code>e7a52fb</code>, all five native module tests passed with the Git dependency on RFaRea <code>970e19e</code>, including RFastAPI calls, escaped text and invalid grid coordinates.</p>
+<p><code>e7a52fb</code> で RFaRea <code>970e19e</code> を Git から参照し、RFastAPI 呼び出し、文字列のエスケープ、グリッドの範囲外入力を含むネイティブモジュールのテスト5件が合格しました。</p>
+<p>Verify <code>../open-cpu</code> after relocation and rerun the locked native module tests.</p>
+<p>移行後は <code>../open-cpu</code> の参照先を確認し、ロックファイルを固定してネイティブモジュールを再検証します。</p>
+<h2>2026-12-16 / Verification on drive F / F ドライブでの再検証</h2>
+<p>All five native module tests passed on F with the locked dependencies, including the sibling open-cpu checkout.</p>
+<p>F ドライブで隣接する open-cpu と固定済み依存を使い、ネイティブモジュールのテスト5件が合格しました。</p>
+<p>Keep the relative path to open-cpu when moving the checkout.</p>
+<p>作業ツリー移行時も open-cpu の相対位置を維持します。</p>
+<pre><code class="language-sh">cargo test --locked --test native_module
+</code></pre>
+<h2>2026-12-17 / Android device check</h2>
+<p>The Android ARM64 interpreter was built with the NDK and launched on Android 15 (API 35). The device printed RMojo 0.4.4.</p>
+<p>NDK で Android ARM64 インタープリターをビルドし、Android 15（API 35）実機で起動しました。端末上で RMojo 0.4.4 のバージョン表示を確認しました。</p>
+<pre><code class="language-sh">cargo build --locked --target aarch64-linux-android
+</code></pre>
+<h2>RMojo — migration checklist / 移行時の確認</h2>
+<p>Android 15 on ARM64 displayed RMojo 0.4.4. Run a small program on the device before relying on interpreter behavior.</p>
+<p>Android 15 の ARM64 実機で RMojo 0.4.4 の表示を確認済みです。処理系の動作確認には実機で短いプログラムも実行します。</p>
+<p>Record the revision, environment, expected and actual results. / 対象コミット、環境、期待値、実測値を記録します。</p>
+<h2>RMojo — proposed migration trial / 移行試験案</h2>
+<p>Compare a Python-style RMojo caller with a Mojo caller using the same typed request fixture. Keep browser rendering outside the native binding.</p>
+<p>Record the Windows ABI and compare byte lengths, error codes and ownership on both sides.</p>
+<p>Python 風の RMojo と Mojo から同じ型付きリクエスト例を渡して比較します。ブラウザー描画はネイティブ連携から分離します。</p>
+<p>Windows の ABI を記録し、双方のバイト長、エラーコード、所有権を照合します。</p>
+<p><a href="https://github.com/aon-co-jp/Reaxt/blob/main/HYBRID.md">Reaxt</a> · <a href="https://github.com/aon-co-jp/Rnpm">Rnpm</a> · <a href="https://github.com/aon-co-jp/RStd/blob/main/MEMORY.md">RStd</a></p>
+<h2>Open choice / 未決の選択肢</h2>
+<p>An interpreter can shorten edit cycles but diverge from native behavior. Native rebuilds give target fidelity at a time cost.</p>
+<p>インタープリターは編集サイクルを短縮できる一方、ネイティブ版と挙動がずれる可能性があります。再ビルドは実機に近い分、時間がかかります。</p>
+<p><strong>Trial proposal / 試行案</strong></p>
+<p>Trial interpreted previews only when outputs match native fixtures. Measure save-to-preview time and repeat release checks natively.</p>
+<p>ネイティブ版と出力が一致する場合だけ解釈実行のプレビューを試します。保存から表示までを測り、配布前はネイティブ版で再検証します。</p>
+<p>Record the baseline, identical input, observed difference and reversal condition. / 基準構成、共通入力、実測差、元に戻す条件を記録します。</p>
+<h2>VersionLessAPI migration / 移行手順</h2>
+<h3>日本語</h3>
+<ol>
+<li>変更対象と現行利用者を調査し、追加項目の互換性を検査します。</li>
+<li>任意フィールド・別名・新しい操作を先に追加し、既存の呼び出しを保ちます。</li>
+<li>テストとスキーマ互換性検査を実施し、非推奨項目の利用状況を計測します。</li>
+<li>利用ゼロと移行手順を確認した後に限り、削除を別変更として提案します。</li>
+</ol>
+<h3>English</h3>
+<ol>
+<li>Identify affected contracts and consumers, then check compatibility for proposed additions.</li>
+<li>Add optional fields, aliases or operations first while preserving existing callers.</li>
+<li>Run tests and schema compatibility checks, and measure use of deprecated contracts.</li>
+<li>Propose removal separately, only after confirming zero usage and a documented migration path.</li>
+</ol>
+</main></body></html>
