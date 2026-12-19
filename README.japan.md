@@ -1,5 +1,8 @@
 # RMojo
 
+[操作説明書・開発編・セキュリティ](https://easy-web.tokyo/pl2pl/docs/RMojo-catalog.html)
+
+
 **日本語**: RMojo — Mojoとの互換性を重視した言語。見た目はPython構文、中身はRust(C++なし)。旧 MojoW / MojoL / MojoM / MojoA / Mojoi(旧称 MojoU)を1つに統合したもの。対象: Windows・Linux・UNIX・macOS・TV(アプリのダウンロード機能がある場合)・Android・iPhone・iPad(**目標**。検証済みの範囲は下の表と制限を参照)。
 プラットフォームごとの違いは**インストーラーだけ**(ソースは共通)。
 
@@ -876,3 +879,24 @@ The VPS uses aruaru-db alone. MongoDB is configured for connection tests and sta
 ## VersionLessAPI 方針
 
 /v1 などの版付き経路を追加せず、既存利用者との互換性を保ちながら公開 API を進化させます。任意フィールドや操作を追加し、既存フィールドと動作を維持します。削除前に非推奨化し、利用状況で使用ゼロを確認して移行手順を文書化します。パッケージのリリース番号と通信契約の版は分けます。既存の版付き識別子は段階移行中の互換名として維持します。サービス通信では、関係するリポジトリにおいて open-cosmo の許可済み GraphQL 操作または生成済み ConnectRPC/gRPC を使います。REST ハンドラーとクライアントは追加しません。詳細は POLICY.md と PORTING.md を参照してください。
+
+## RFastAPI と Python・Mojo・RMojo の連携
+
+| 経路 | 処理の仕組み | 選び方 |
+| --- | --- | --- |
+| Python → RFastAPI → Rust | Python でアプリの処理を定義し、必要に応じて PyO3 拡張でルーティングや一部の解析を高速化します。 | 既存の Python ライブラリを使いたい場合に適しています。Python 実装に切り替わる場合があるため、`rfastapi.backend()` で確認します。 |
+| Python → 公式 Mojo | `mojo_endpoint` がコンパイル済みの関数に Python のシグネチャを付け、フレームワークから引数を確認できるようにします。 | 計測して負荷が高かった計算を拡張モジュールに移す場合に使います。呼び出し中は GIL を保持するため、長い処理は別ワーカーに分けます。 |
+| Rust サーバー → RMojo | `rmojo` 機能を有効にすると、中間表現で指定した対応範囲内の Mojo 風の処理を Rust 製インタープリターで実行します。プログラムの準備はワーカーごとに一度です。 | CPython に依存しない処理に向きます。対応構文と実行上限は公式 Mojo コンパイラーとは個別に確認します。 |
+
+サーバーの `python` 機能は PyO3 で Python を組み込みます。`rmojo` 機能は隣接する RMojo のソースを参照します。サーバーのビルドには RFastAPI と同じ親ディレクトリに open-cpu も必要です。RMojo との間でリストや辞書は JSON 文字列として受け渡します。メモリ使用量の確認は呼び出し後に行うため、確保の途中では停止できません。
+
+RFastAPI を導入した Python 環境で、サーバーを起動せずに使用中のバックエンドを確認できます。
+
+```python
+import rfastapi
+print(rfastapi.backend())
+```
+
+バイト単位の処理では、Python は ctypes、公式 Mojo は OwnedDLHandle を使って RMojo-Memory を読み込めます。RMojo は組み込みの rmem を使えます。管理領域が異なる場合はバイト列や値を渡してください。ハンドル番号は発行元の管理領域でのみ有効です。Python での読み込みと、公式 Mojo・RMojo での実行は個別に検証してください。
+
+[python/rfastapi/mojo.py](https://github.com/aon-co-jp/RFastAPI/blob/main/python/rfastapi/mojo.py) · [rust/rfastapi-server/Cargo.toml](https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/Cargo.toml) · [rust/rfastapi-server/src/rmojobridge.rs](https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/src/rmojobridge.rs)
