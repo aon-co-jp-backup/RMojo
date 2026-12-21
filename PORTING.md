@@ -892,3 +892,9 @@ Record the baseline, identical input, observed difference and reversal condition
 **Resume message / 再開メッセージ (portable / 引っ越し可能)**
 - EN: Branch `rmojo-pycompat` of `aon-co-jp/rmojo`. Build needs a sibling checkout of `aon-co-jp/open-cpu` at `../open-cpu`. Verify with `python3 tests/run.py ./target/release/rmojo`. Next: static native modules `re`, `json`, `os`, `subprocess` (RFaRea style) so pl2pl can run; fix the `panic=abort` test build.
 - JA: `aon-co-jp/rmojo` のブランチ `rmojo-pycompat`。ビルドには `../open-cpu` に `aon-co-jp/open-cpu` の隣接チェックアウトが必要。検証は `python3 tests/run.py ./target/release/rmojo`。次: pl2pl を動かすための静的ネイティブモジュール `re`・`json`・`os`・`subprocess`（RFaRea 方式）、`panic=abort` のテストビルドの修正。
+
+## Spec (owner, 2026-12-21) / 仕様(所有者指示)
+- EN: RMojo is the Mojo-compatible language for Windows, macOS, Linux, Android, iPhone and iPad. Python look and syntax, Rust inside, **no C++ at all**. It can call Rust low-level memory libraries, and also supports direct calls into Rust.
+- JA: RMojo は Windows・Mac・Linux・Android・iPhone・iPad に対応する Mojo 互換言語。見た目と構文は Python、中身は Rust で、**C++ は一切使わない**。Rust の低メモリ操作ライブラリを呼び出して使え、直接呼び出しにも対応する。
+- Status / 現状: not implemented yet (no FFI to Rust libraries; iOS/iPadOS runnable package unverified). / 未実装(Rust ライブラリ呼び出し口なし、iOS/iPadOS は未確認)。
+- Resume / 再開: next step is a `rust_call` native-module bridge in `src/native_module.rs`. / 次は `src/native_module.rs` に Rust 呼び出し橋を作る。
