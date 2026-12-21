@@ -112,6 +112,14 @@ fn rewrite_ctors(line: &str) -> String {
                     let inner = rewrite_ctors(&inner);
                     match k {
                         // `List[T]([a, b])` (list literal argument) is the same list as `List[T](a, b)`
+                        // `List[T](length=n, fill=v)` -> `[v] * n`
+                        "List" if inner.contains("length=") && inner.contains("fill=") => {
+                            let part = |key: &str| inner.split(',').find_map(|p| p.trim().strip_prefix(key).map(|v| v.trim().to_string()));
+                            match (part("length="), part("fill=")) {
+                                (Some(n), Some(v)) => out.push_str(&format!("([{v}] * ({n}))")),
+                                _ => out.push_str(&format!("[{inner}]")),
+                            }
+                        }
                         "List" if is_one_bracket(inner.trim()) => out.push_str(inner.trim()),
                         "List" => out.push_str(&format!("[{inner}]")),
                         "Dict" => out.push_str("{}"),
@@ -323,7 +331,7 @@ fn translate(src: &str, python_host: bool) -> Result<String, String> {
         }
         if t.starts_with('@') {
             let d = t.trim_start_matches('@').split(['(', ' ']).next().unwrap_or("");
-            if matches!(d, "value" | "always_inline" | "no_inline" | "register_passable" | "staticmethod" | "nonmaterializable" | "parameter" | "export") {
+            if matches!(d, "value" | "fieldwise_init" | "always_inline" | "no_inline" | "register_passable" | "staticmethod" | "nonmaterializable" | "parameter" | "export") {
                 continue;
             }
             return unsupported(&format!("@{d}"));
@@ -390,6 +398,8 @@ mod tests {
         assert_eq!(to_python("fn f[T: Copyable](x: T) -> T:").unwrap(), "def f(x: T) -> T:");
         assert_eq!(to_python("var p = Pair[Int, String](1, \"a\")").unwrap(), "p = Pair(1, \"a\")");
         assert!(to_python("@weird\nfn f(): pass").is_err());
+        assert_eq!(to_python("@fieldwise_init\nstruct P:\n    var x: Int").unwrap(), "class P:\n    x: int");
+        assert_eq!(to_python("var v = List[Int](length=8, fill=0)").unwrap(), "var v = ([0] * (8))".replace("var ", ""));
         assert_eq!(to_python("@value\nstruct P:\n    var x: Int").unwrap(), "class P:\n    x: int");
     }
     #[test]

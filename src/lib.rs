@@ -3111,6 +3111,28 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
             _ => return Err(nomethod()),
         }),
         V::S(s) => Ok(match (name, a.as_slice()) {
+            // Mojo 1.3 の `str.format`: `{}` `{N}` `{{` `}}` だけ。`{:.2f}` などは公式 Mojo も通らないので同じく失敗させる(差を隠さない)。
+            ("format", args) => {
+                let cs: Vec<char> = s.chars().collect();
+                let (mut out, mut i, mut auto) = (String::new(), 0usize, 0usize);
+                while i < cs.len() {
+                    match cs[i] {
+                        '{' if cs.get(i + 1) == Some(&'{') => { out.push('{'); i += 2; }
+                        '}' if cs.get(i + 1) == Some(&'}') => { out.push('}'); i += 2; }
+                        '{' => {
+                            let end = cs[i..].iter().position(|c| *c == '}').ok_or("ValueError: unmatched '{' in format string")? + i;
+                            let key: String = cs[i + 1..end].iter().collect();
+                            let idx = if key.is_empty() { auto += 1; auto - 1 } else if let Ok(n) = key.parse::<usize>() { n } else {
+                                return Err(format!("ValueError: format spec '{key}' is not supported by Mojo 1.3 (use a helper)").into());
+                            };
+                            out.push_str(&show(args.get(idx).ok_or("IndexError: format argument out of range")?));
+                            i = end + 1;
+                        }
+                        c => { out.push(c); i += 1; }
+                    }
+                }
+                V::S(Rc::new(out))
+            }
             ("upper", []) => V::S(Rc::new(s.to_uppercase())),
             ("byte_length", []) => V::I(s.len() as i64),
             // Mojo strings are UTF-8 bytes: `as_bytes()`, `s[byte=a:b]` (-> byte_slice) and `s[byte=i]` (-> byte_at)
@@ -3128,6 +3150,8 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
             ("lower", []) => V::S(Rc::new(s.to_lowercase())),
             ("strip", []) => V::S(Rc::new(s.trim().to_string())),
             ("startswith", [V::S(p)]) => V::B(s.starts_with(p.as_str())),
+            ("removesuffix", [V::S(p)]) => V::S(Rc::new(s.strip_suffix(p.as_str()).unwrap_or(s.as_str()).to_string())),
+            ("removeprefix", [V::S(p)]) => V::S(Rc::new(s.strip_prefix(p.as_str()).unwrap_or(s.as_str()).to_string())),
             ("endswith", [V::S(p)]) => V::B(s.ends_with(p.as_str())),
             // 1バイトの検索語は open-cpu の find_byte / count_byte(AVX-512BW > AVX2 > NEON > スカラーを実行時に自動選択)
             ("find", [V::S(p)]) => {
