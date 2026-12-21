@@ -3,18 +3,24 @@ mod python_host;
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
     let mut files = std::collections::HashMap::new();
-    if args.get(1).map(String::as_str) == Some("run") && args.get(2).map(String::as_str) == Some("--read-file") {
+    let mut outputs = Vec::new();
+    let io_flag = |arg: Option<&String>| matches!(arg.map(String::as_str), Some("--read-file" | "--write-file"));
+    if args.get(1).map(String::as_str) == Some("run") && io_flag(args.get(2)) {
         let mut i = 2;
-        while args.get(i).map(String::as_str) == Some("--read-file") {
+        while io_flag(args.get(i)) {
             i += 2;
         }
         if i + 1 != args.len() || args[i].starts_with("--") {
-            eprintln!("usage: rmojo run [--read-file PATH]... <script>");
+            eprintln!("usage: rmojo run [--read-file PATH | --write-file PATH]... <script>");
             std::process::exit(2);
         }
         for pair in args[2..i].chunks_exact(2) {
             let path = &pair[1];
-            files.entry(path.clone()).or_insert_with(|| std::fs::read(path).unwrap_or_default());
+            if pair[0] == "--write-file" {
+                outputs.push(path.clone());
+            } else {
+                files.entry(path.clone()).or_insert_with(|| std::fs::read(path).unwrap_or_default());
+            }
         }
         args.drain(2..i);
     }
@@ -74,7 +80,19 @@ fn main() {
                 src
             };
             // run on a big stack so deep (but bounded) recursion is safe
-            let h = std::thread::Builder::new().stack_size(1 << 28).spawn(move || rmojo::run_source_with_files(&src, files));
+            let h = std::thread::Builder::new().stack_size(1 << 28).spawn(move || {
+                let writer = |base: &str, rel: &str, text: &str| {
+                    let requested = std::path::Path::new(base).join(rel);
+                    let path = outputs.iter().map(std::path::Path::new)
+                        .find(|p| p.as_os_str() == requested.as_os_str())
+                        .ok_or("PermissionError: output not supplied through --write-file")?;
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| format!("IOError: {e}"))?;
+                    }
+                    std::fs::write(path, text).map_err(|e| format!("IOError: {e}"))
+                };
+                rmojo::run_source_with_io(&src, files, Some(&writer))
+            });
             match h.map(|h| h.join()) {
                 Ok(Ok(Ok(()))) => {}
                 Ok(Ok(Err(e))) => {
@@ -88,7 +106,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rmojo run [--read-file PATH]... <file.mojo|file.py> | rmojo run --python <interpreter> <trusted-file> [args...] | rmojo --version");
+            eprintln!("usage: rmojo run [--read-file PATH | --write-file PATH]... <file.mojo|file.py> | rmojo run --python <interpreter> <trusted-file> [args...] | rmojo --version");
             std::process::exit(2);
         }
     }

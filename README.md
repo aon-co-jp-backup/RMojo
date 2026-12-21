@@ -940,3 +940,17 @@ def main() raises:
 ```bash
 rmojo run --read-file sample.txt example.mojo
 ```
+
+## pl2pl / write_text_file
+
+Pass `--write-file PATH` for each output file. When the joined path matches a listed path, `write_text_file(base, rel, text)` creates parent directories and overwrites the file in UTF-8. Choose trusted destinations. Normal OS symlink rules apply. Inputs supplied with `--read-file` retain their startup contents.
+
+```mojo
+# save.mojo
+def main() raises:
+    write_text_file("out", "message.txt", "Hello")
+```
+
+```bash
+rmojo run --write-file out/message.txt save.mojo
+```

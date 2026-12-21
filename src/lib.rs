@@ -477,6 +477,7 @@ fn cexpr(e: &Expr, sc: &mut Scope) -> R<E> {
                 "str" => "str",
                 "bool" => "bool",
                 "abs" => "abs",
+                "write_text_file" => "write_text_file",
                 "read_utf8_or_ascii" => "read_utf8_or_ascii",
                 "round" => "round",
                 "chr" => "chr",
@@ -1439,7 +1440,10 @@ enum Flow {
     Return(V),
 }
 
+type Writer<'a> = &'a dyn Fn(&str, &str, &str) -> Result<(), String>;
+
 struct Vm<'p> {
+    writer: Option<Writer<'p>>,
     files: HashMap<String, Rc<String>>,
     p: &'p Program,
     globals: Vec<V>,
@@ -2593,6 +2597,14 @@ impl<'p> Vm<'p> {
             },
             "str" => V::S(Rc::new(self.show_vm(a.first().unwrap_or(&V::N))?)),
             "bool" => V::B(truthy(a.first().unwrap_or(&V::B(false)))),
+            "write_text_file" => match a.as_slice() {
+                [V::S(base), V::S(rel), V::S(text)] => {
+                    let write = self.writer.ok_or("PermissionError: no output writer")?;
+                    write(base, rel, text)?;
+                    V::N
+                }
+                _ => return Err("TypeError: write_text_file expects three strings".into()),
+            },
             "read_utf8_or_ascii" => match a.as_slice() {
                 [V::S(path)] => V::S(self.files.get(path.as_str()).cloned()
                     .ok_or("PermissionError: input not supplied through --read-file")?),
@@ -3191,9 +3203,9 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
     }
 }
 
-fn run_source_inner(src: &str, files: HashMap<String, Rc<String>>) -> R<()> {
+fn run_source_inner(src: &str, files: HashMap<String, Rc<String>>, writer: Option<Writer<'_>>) -> R<()> {
     let prog = compile(src)?;
-    let mut vm = Vm { files, p: &prog, globals: vec![V::N; prog.nglobals], depth: 0, stack: Vec::new(), brk: false, cur: String::new(), out: std::io::BufWriter::new(std::io::stdout()), fuel: u64::MAX };
+    let mut vm = Vm { writer, files, p: &prog, globals: vec![V::N; prog.nglobals], depth: 0, stack: Vec::new(), brk: false, cur: String::new(), out: std::io::BufWriter::new(std::io::stdout()), fuel: u64::MAX };
     let r = vm.exec_block(&prog.main_body, 0).map(|_| ());
     let r = r.and_then(|_| match prog.entry {
         Some(fi) => {
@@ -3245,7 +3257,7 @@ impl CompiledProgram {
         DEADLINE.with(|d| d.set(lim.max_ms.map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms))));
         let _reset = DeadlineReset;
         let fi = *p.names.get(name).ok_or_else(|| format!("NameError: no function {name}"))?;
-        let mut vm = Vm { files: HashMap::new(), p, globals: vec![V::N; p.nglobals], depth: 0, stack: Vec::new(), brk: false, cur: String::new(), out: std::io::BufWriter::new(std::io::stdout()), fuel: lim.max_steps };
+        let mut vm = Vm { writer: None, files: HashMap::new(), p, globals: vec![V::N; p.nglobals], depth: 0, stack: Vec::new(), brk: false, cur: String::new(), out: std::io::BufWriter::new(std::io::stdout()), fuel: lim.max_steps };
         vm.exec_block(&p.main_body, 0).map_err(|e| e.to_string())?;
         let vals = args
             .iter()
@@ -3272,19 +3284,28 @@ impl CompiledProgram {
 
 /// Run a whole program (used by `rmojo run`).
 pub fn run_source(src: &str) -> Result<(), String> {
-    run_source_inner(src, HashMap::new()).map_err(|e| e.to_string())
+    run_source_inner(src, HashMap::new(), None).map_err(|e| e.to_string())
 }
 
 /// Run with caller-provided snapshots. The interpreter never opens guest paths.
 /// Invalid UTF-8 triggers the same whole-buffer ASCII fallback as pl2pl util::read.
 pub fn run_source_with_files(src: &str, files: HashMap<String, Vec<u8>>) -> Result<(), String> {
+    run_source_with_io(src, files, None)
+}
+
+/// Host-controlled output. Only the host decides whether and where to write.
+pub fn run_source_with_io(
+    src: &str,
+    files: HashMap<String, Vec<u8>>,
+    writer: Option<&dyn Fn(&str, &str, &str) -> Result<(), String>>,
+) -> Result<(), String> {
     let files = files.into_iter().map(|(name, bytes)| {
         let text = String::from_utf8(bytes).unwrap_or_else(|err| {
             err.into_bytes().into_iter().map(|b| if b.is_ascii() { b as char } else { '?' }).collect()
         });
         (name, Rc::new(text))
     }).collect();
-    run_source_inner(src, files).map_err(|e| e.to_string())
+    run_source_inner(src, files, writer).map_err(|e| e.to_string())
 }
 
 thread_local! {

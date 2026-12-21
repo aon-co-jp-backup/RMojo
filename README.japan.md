@@ -924,3 +924,17 @@ def main() raises:
 ```bash
 rmojo run --read-file sample.txt example.mojo
 ```
+
+## pl2pl / write_text_file
+
+実行時に `--write-file PATH` を出力ファイルごとに指定します。`write_text_file(base, rel, text)` は結合後のパスと指定が一致するときだけ親フォルダーを作り、UTF-8 で上書きします。信頼できる出力先を選んでください。シンボリックリンクは通常の OS の規則に従います。`--read-file` は起動時の内容を維持します。
+
+```mojo
+# save.mojo
+def main() raises:
+    write_text_file("out", "message.txt", "Hello")
+```
+
+```bash
+rmojo run --write-file out/message.txt save.mojo
+```

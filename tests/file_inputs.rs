@@ -11,3 +11,15 @@ fn snapshots_are_exact_and_local_to_one_run() {
         .unwrap_err().contains("PermissionError"));
     assert!(run_source("read_utf8_or_ascii(3)").unwrap_err().contains("TypeError"));
 }
+
+#[test]
+fn writer_requires_a_host_and_propagates_errors() {
+    let src = "write_text_file('out', 'a', 'text')";
+    assert!(run_source(src).unwrap_err().contains("PermissionError"));
+    let reject = |base: &str, rel: &str, data: &str| {
+        assert_eq!((base, rel, data), ("out", "a", "text"));
+        Err("output denied".to_owned())
+    };
+    assert!(rmojo::run_source_with_io(src, HashMap::new(), Some(&reject))
+        .unwrap_err().contains("output denied"));
+}
