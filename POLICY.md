@@ -631,3 +631,13 @@ Keep the current default until the trial in PORTING.md records benefits, costs a
 
 ### English
 Do not add version numbers to new routes or operation names in this repository. Prefer backward-compatible additions and deprecate removal candidates while collecting usage data. Keep existing versioned routes and identifiers working for current consumers; migrate them gradually through compatibility names or adapters. Library SemVer describes package compatibility and does not justify versioning the wire contract. Do not introduce REST; use trusted GraphQL operations, ConnectRPC/gRPC, or typed library APIs as appropriate.
+
+## 2026-12-21 · Python compatibility for self-ported programs / 自己移植向け Python 互換
+
+**English.** Added `str % args` formatting (`%d %i %s %r %f %x %X %o %c %%`, flags `-0+ `, width, precision), a `__name__` that is `"__main__"`, and no second automatic `main()` when the program has an `if __name__ == "__main__":` guard. Measured: `python3 tests/run.py ./target/release/rmojo` reports differences=0 including the new `tests/t15_format_guard.py`; a Rust sample converted by pl2pl `rust2py` printed the same as rustc under `rmojo run`. `cargo test` fails to build the lib tests because `open-cpu` requires `panic=abort` (existing, unrelated; not fixed). Still missing for running pl2pl itself: `re`, `json`, file, process and import support.
+
+**日本語.** `str % args` 書式（`%d %i %s %r %f %x %X %o %c %%`、フラグ `-0+ `、幅、精度）、`"__main__"` を返す `__name__`、`if __name__ == "__main__":` ガードがあるときは `main()` を二重に自動実行しない動作を追加。実測: `python3 tests/run.py ./target/release/rmojo` は新規 `tests/t15_format_guard.py` を含めて differences=0。pl2pl の `rust2py` で変換した Rust 見本は `rmojo run` で rustc と同じ出力でした。`cargo test` は `open-cpu` が `panic=abort` を要求するためライブラリのテストをビルドできません（既存の問題で今回とは無関係、未修正）。pl2pl 自身の実行に未対応: `re`・`json`・ファイル・プロセス・import。
+
+**Resume message / 再開メッセージ (portable / 引っ越し可能)**
+- EN: Branch `rmojo-pycompat` of `aon-co-jp/rmojo`. Build needs a sibling checkout of `aon-co-jp/open-cpu` at `../open-cpu`. Verify with `python3 tests/run.py ./target/release/rmojo`. Next: static native modules `re`, `json`, `os`, `subprocess` (RFaRea style) so pl2pl can run; fix the `panic=abort` test build.
+- JA: `aon-co-jp/rmojo` のブランチ `rmojo-pycompat`。ビルドには `../open-cpu` に `aon-co-jp/open-cpu` の隣接チェックアウトが必要。検証は `python3 tests/run.py ./target/release/rmojo`。次: pl2pl を動かすための静的ネイティブモジュール `re`・`json`・`os`・`subprocess`（RFaRea 方式）、`panic=abort` のテストビルドの修正。

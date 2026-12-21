@@ -235,6 +235,10 @@ fn cexpr(e: &Expr, sc: &mut Scope) -> R<E> {
             if let Some(&g) = sc.globals.get(id) {
                 return Ok(E::Global(g));
             }
+            if id == "__name__" {
+                // Python compatibility: the program being run is always the main module.
+                return Ok(E::Const(V::S(Rc::new("__main__".to_string()))));
+            }
             return Err(format!("name '{id}' is not defined").into());
         }
         Expr::BinOp(b) => {
@@ -931,7 +935,12 @@ fn compile(src: &str) -> R<Program> {
     }
     let mut sc = Scope { funcs: &fnames, classes: &cnames, globals: &mut globals, locals: None };
     let main_body = cblock(&owned, &mut sc)?;
-    let entry = fnames.get("main").copied();
+    // A Python-style `if __name__ == "__main__":` guard calls main itself; do not run it a second time.
+    let has_main_guard = src.lines().any(|l| {
+        let t: String = l.split_whitespace().collect();
+        t == "if__name__==\"__main__\":" || t == "if__name__=='__main__':"
+    });
+    let entry = if has_main_guard { None } else { fnames.get("main").copied() };
     // typed int fast path: fixpoint over functions whose signatures are `int -> int` and whose bodies stay inside the int subset
     let mut cand: HashMap<String, usize> = HashMap::new();
     for f in &fdefs {
@@ -1801,7 +1810,120 @@ fn binop(op: Bop, a: V, b: V) -> R<V> {
             Bop::Pow => V::F(x.powf(y)),
         });
     }
+    if let (V::S(f), Bop::Mod) = (&a, op) {
+        let args: Vec<V> = match &b {
+            V::T(t) => t.as_ref().clone(),
+            other => vec![other.clone()],
+        };
+        return Ok(V::S(Rc::new(pyfmt(f, &args)?)));
+    }
     Err("TypeError: unsupported operand types".into())
+}
+
+/// Python `str % args`: flags `-` `0` `+` and space, width, `.precision`, and `d i s r f x X o c %`.
+fn pyfmt(fmt: &str, args: &[V]) -> R<String> {
+    let cs: Vec<char> = fmt.chars().collect();
+    let (mut out, mut i, mut ai) = (String::new(), 0usize, 0usize);
+    while i < cs.len() {
+        if cs[i] != '%' {
+            out.push(cs[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let (mut left, mut zero, mut plus, mut space) = (false, false, false, false);
+        while i < cs.len() && matches!(cs[i], '-' | '0' | '+' | ' ') {
+            match cs[i] {
+                '-' => left = true,
+                '0' => zero = true,
+                '+' => plus = true,
+                _ => space = true,
+            }
+            i += 1;
+        }
+        let mut width = 0usize;
+        while i < cs.len() && cs[i].is_ascii_digit() {
+            width = width * 10 + cs[i].to_digit(10).unwrap() as usize;
+            i += 1;
+        }
+        let mut prec: Option<usize> = None;
+        if i < cs.len() && cs[i] == '.' {
+            i += 1;
+            let mut p = 0usize;
+            while i < cs.len() && cs[i].is_ascii_digit() {
+                p = p * 10 + cs[i].to_digit(10).unwrap() as usize;
+                i += 1;
+            }
+            prec = Some(p);
+        }
+        let conv = *cs.get(i).ok_or_else(|| Er::from("ValueError: incomplete format"))?;
+        i += 1;
+        if conv == '%' {
+            out.push('%');
+            continue;
+        }
+        let v = args.get(ai).ok_or_else(|| Er::from("TypeError: not enough arguments for format string"))?;
+        ai += 1;
+        let sign = |neg: bool| if neg { "-" } else if plus { "+" } else if space { " " } else { "" };
+        let body = match conv {
+            'd' | 'i' | 'x' | 'X' | 'o' | 'c' => {
+                let n = match v {
+                    V::I(n) => *n,
+                    V::B(b) => *b as i64,
+                    V::F(f) => *f as i64,
+                    _ => return Err("TypeError: %d format: a real number is required".into()),
+                };
+                if conv == 'c' {
+                    char::from_u32(n as u32).map(|c| c.to_string()).unwrap_or_default()
+                } else {
+                    let digits = match conv {
+                        'x' => format!("{:x}", n.unsigned_abs()),
+                        'X' => format!("{:X}", n.unsigned_abs()),
+                        'o' => format!("{:o}", n.unsigned_abs()),
+                        _ => n.unsigned_abs().to_string(),
+                    };
+                    format!("{}{}", sign(n < 0), digits)
+                }
+            }
+            'f' | 'F' => {
+                let x = match v {
+                    V::F(f) => *f,
+                    V::I(n) => *n as f64,
+                    V::B(b) => *b as i64 as f64,
+                    _ => return Err("TypeError: must be real number".into()),
+                };
+                format!("{}{:.*}", sign(x.is_sign_negative() && x != 0.0), prec.unwrap_or(6), x.abs())
+            }
+            's' => {
+                let t = show(v);
+                match prec {
+                    Some(p) => t.chars().take(p).collect(),
+                    None => t,
+                }
+            }
+            'r' => repr(v),
+            c => return Err(format!("ValueError: unsupported format character '{c}'").into()),
+        };
+        let len = body.chars().count();
+        if len >= width {
+            out.push_str(&body);
+        } else if left {
+            out.push_str(&body);
+            out.push_str(&" ".repeat(width - len));
+        } else if zero && conv != 's' && conv != 'r' {
+            let (sg, rest) = if body.starts_with(['-', '+', ' ']) { body.split_at(1) } else { ("", body.as_str()) };
+            out.push_str(sg);
+            out.push_str(&"0".repeat(width - len));
+            out.push_str(rest);
+        } else {
+            out.push_str(&" ".repeat(width - len));
+            out.push_str(&body);
+        }
+    }
+    if ai < args.len() {
+        return Err("TypeError: not all arguments converted during string formatting".into());
+    }
+    Ok(out)
 }
 
 fn compare(op: Cop, a: &V, b: &V) -> R<bool> {
