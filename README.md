@@ -916,3 +916,8 @@ For byte-level work, Python can load RMojo-Memory via ctypes and official Mojo c
 - JA: RMojo は Windows・Mac・Linux・Android・iPhone・iPad に対応する Mojo 互換言語。見た目と構文は Python、中身は Rust で、**C++ は一切使わない**。Rust の低メモリ操作ライブラリを呼び出して使え、直接呼び出しにも対応する。
 - Status / 現状: not implemented yet (no FFI to Rust libraries; iOS/iPadOS runnable package unverified). / 未実装(Rust ライブラリ呼び出し口なし、iOS/iPadOS は未確認)。
 - Resume / 再開: next step is a `rust_call` native-module bridge in `src/native_module.rs`. / 次は `src/native_module.rs` に Rust 呼び出し橋を作る。
+
+## RMojo 仕様の確認 / Spec confirmed (2026-12-21, owner instruction)
+**日本語**: RMojo は Mojo の Windows 対応版で、**Windows・Mac・Linux・Android・iPhone・iPad** をすべて対象にする。見た目と構文は Python、中身は **Rust のみ。C++ は一切使わない**(C/C++ のソース・`cc`/`cmake`/`bindgen` 等のビルド依存も入れない)。Rust の低メモリ操作ライブラリ(`std::ptr`・`MaybeUninit`・`bytemuck` 系など)を RMojo から呼び出せ、直接利用もできるようにする。現状(実測): リポジトリと `open-cpu` に C/C++ ファイルなし。未実装: 低メモリ操作ライブラリの公開 API、iOS/iPadOS の実行パッケージ(実機未確認)。
+**English**: RMojo is the Windows-capable Mojo targeting **Windows, Mac, Linux, Android, iPhone and iPad**. Python look and syntax, **Rust-only inside; no C++ at all** (no C/C++ sources and no `cc`/`cmake`/`bindgen` build dependencies). RMojo can call Rust low-level memory libraries (`std::ptr`, `MaybeUninit`, `bytemuck`-style crates) and use them directly. Measured now: no C/C++ files in this repo or `open-cpu`. Not yet done: public API for the low-memory libraries; iOS/iPadOS runnable package (no real device).
+**Resume / 再開**: next = expose a safe low-memory module (`rmem`) as a static native module, then re-run `python3 tests/run.py ./target/release/rmojo`.
