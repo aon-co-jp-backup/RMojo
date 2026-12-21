@@ -1,7 +1,23 @@
 mod python_host;
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    let mut files = std::collections::HashMap::new();
+    if args.get(1).map(String::as_str) == Some("run") && args.get(2).map(String::as_str) == Some("--read-file") {
+        let mut i = 2;
+        while args.get(i).map(String::as_str) == Some("--read-file") {
+            i += 2;
+        }
+        if i + 1 != args.len() || args[i].starts_with("--") {
+            eprintln!("usage: rmojo run [--read-file PATH]... <script>");
+            std::process::exit(2);
+        }
+        for pair in args[2..i].chunks_exact(2) {
+            let path = &pair[1];
+            files.entry(path.clone()).or_insert_with(|| std::fs::read(path).unwrap_or_default());
+        }
+        args.drain(2..i);
+    }
     if args.get(1).map(String::as_str) == Some("run")
         && args.get(2).map(String::as_str) == Some("--python")
     {
@@ -58,7 +74,7 @@ fn main() {
                 src
             };
             // run on a big stack so deep (but bounded) recursion is safe
-            let h = std::thread::Builder::new().stack_size(1 << 28).spawn(move || rmojo::run_source(&src));
+            let h = std::thread::Builder::new().stack_size(1 << 28).spawn(move || rmojo::run_source_with_files(&src, files));
             match h.map(|h| h.join()) {
                 Ok(Ok(Ok(()))) => {}
                 Ok(Ok(Err(e))) => {
@@ -72,7 +88,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rmojo run <file.mojo|file.py> | rmojo run --python <interpreter> <trusted-file> [args...] | rmojo --version");
+            eprintln!("usage: rmojo run [--read-file PATH]... <file.mojo|file.py> | rmojo run --python <interpreter> <trusted-file> [args...] | rmojo --version");
             std::process::exit(2);
         }
     }

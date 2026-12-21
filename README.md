@@ -926,3 +926,17 @@ For byte-level work, Python can load RMojo-Memory via ctypes and official Mojo c
 **日本語**: pl2pl の `rust2mojo` が作る `.mojo` を、rustc・公式 Mojo 1.3・RMojo で比べた。RMojo に `str.format`(`{}` `{N}` `{{` `}}` だけ)・`removesuffix`/`removeprefix`・`@fieldwise_init`・`List[T](length=, fill=)` を追加(実測: pl2pl の試料7件のうち変換できた5件、手書き2件で RMojo の出力は公式 Mojo と一致)。**公式 Mojo 1.3 の癖(RMojo も同じにして差を隠さない)**: `{:.2f}` などの書式指定は通らない(補助関数で自作)、`len(String)` は不可(`byte_length()`)、最初の代入に `var`、引数に型、`def` の `raise` には `raises`、最上位に `if` を置けない、`"0" + s` の自己代入は別名エラー。`Float64` の `print` は `3.0`(Rust の `{}` は `3`)。試験: `python3 tests/run_mojo.py ./target/release/rmojo`(期待値は公式 `mojo run` の出力)、`python3 tests/run.py ./target/release/rmojo`(差分0)。**未了**: pl2pl 側の配列・構造体の変換(TODO が出る)、RMojo の `raises` 検査、`{:.2f}` を通すかの方針。
 **English**: Compared the `.mojo` files made by pl2pl `rust2mojo` across rustc, official Mojo 1.3 and RMojo. RMojo gained `str.format` (`{}`, `{N}`, `{{`, `}}` only), `removesuffix`/`removeprefix`, `@fieldwise_init` and `List[T](length=, fill=)` (measured: RMojo matches official Mojo on the 5 of 7 pl2pl samples that convert, plus 2 hand-written files). **Official Mojo 1.3 quirks (RMojo copies them so differences are not hidden)**: format specs such as `{:.2f}` are rejected (write a helper), no `len(String)` (use `byte_length()`), `var` on the first assignment, typed arguments, `raises` on a `def` that raises, no top-level `if`, and `s = "0" + s` is an aliasing error. `print` of a `Float64` shows `3.0` (Rust `{}` shows `3`). Tests: `python3 tests/run_mojo.py ./target/release/rmojo` (expected output taken from official `mojo run`) and `python3 tests/run.py ./target/release/rmojo` (0 differences). **Not done**: pl2pl array/struct conversion (emits TODO), a `raises` check in RMojo, and whether to accept `{:.2f}`.
 **再開 / Resume**: `cd rmojo && cargo build --release && python3 tests/run.py ./target/release/rmojo && python3 tests/run_mojo.py ./target/release/rmojo`; then extend with pl2pl samples in `pl2pl/tests/mojo`.
+
+## pl2pl / read_utf8_or_ascii
+
+Repeat `--read-file PATH` to supply file snapshots before execution. Pass the exact same path spelling to `read_utf8_or_ascii(path)`. An unlisted path raises `PermissionError`. An unreadable listed file yields an empty string. Invalid UTF-8 replaces every non-ASCII byte in the entire file with `?`. Use small, trusted regular files because the CLI loads each snapshot into memory at startup.
+
+```mojo
+# example.mojo
+def main() raises:
+    print(read_utf8_or_ascii("sample.txt"))
+```
+
+```bash
+rmojo run --read-file sample.txt example.mojo
+```

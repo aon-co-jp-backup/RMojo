@@ -734,3 +734,9 @@ Compare a single approach with a hybrid and selective reuse. Explain the added m
 Trial interpreted previews only when outputs match native fixtures. Measure save-to-preview time and repeat release checks natively.
 
 ネイティブ版と出力が一致する場合だけ解釈実行のプレビューを試します。保存から表示までを測り、配布前はネイティブ版で再検証します。
+
+## pl2pl / read_utf8_or_ascii
+
+通常の実行や埋め込みにファイルアクセスを追加しません。ホストが指定した内容だけを渡し、実行間の分離を確認します。
+
+Keep default execution and embedding free of filesystem access from guest code. Supply only host-selected snapshots and verify isolation between runs.

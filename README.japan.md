@@ -910,3 +910,17 @@ print(rfastapi.backend())
 **Resume message / 再開メッセージ (portable / 引っ越し可能)**
 - EN: Branch `rmojo-pycompat` of `aon-co-jp/rmojo`. Build needs a sibling checkout of `aon-co-jp/open-cpu` at `../open-cpu`. Verify with `python3 tests/run.py ./target/release/rmojo`. Next: static native modules `re`, `json`, `os`, `subprocess` (RFaRea style) so pl2pl can run; fix the `panic=abort` test build.
 - JA: `aon-co-jp/rmojo` のブランチ `rmojo-pycompat`。ビルドには `../open-cpu` に `aon-co-jp/open-cpu` の隣接チェックアウトが必要。検証は `python3 tests/run.py ./target/release/rmojo`。次: pl2pl を動かすための静的ネイティブモジュール `re`・`json`・`os`・`subprocess`（RFaRea 方式）、`panic=abort` のテストビルドの修正。
+
+## pl2pl / read_utf8_or_ascii
+
+実行前に `--read-file PATH` で渡したファイルだけを読み込みます。複数指定できます。`read_utf8_or_ascii(path)` には同じ表記のパスを渡してください。未指定なら `PermissionError`、指定したファイルを読めなければ空文字列です。UTF-8 が不正な場合はファイル全体で非 ASCII バイトを1つずつ `?` に置換します。内容は起動時点のものです。全体をメモリに読み込むため、信頼できる小さな通常ファイルを指定してください。
+
+```mojo
+# example.mojo
+def main() raises:
+    print(read_utf8_or_ascii("sample.txt"))
+```
+
+```bash
+rmojo run --read-file sample.txt example.mojo
+```
