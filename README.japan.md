@@ -1,5 +1,21 @@
 # RMojo
 
+## 2026-12-24 確認ダイジェスト
+
+クロージャー、`nonlocal` 更新、RFastAPI と RFaRea のネイティブ連携を確認しました。`cargo test --locked --offline` は Rust 12件と連携8件が合格しました。
+
+## Windows 互換性確認（2026-12-24）
+
+今回の 0.4.5 ローカルビルドでは、名前付きの内側の関数を返し、変数経由で呼び出せます。外側の変数を再代入した後の値を読み取れ、呼び出しごとに独立した状態を保持します。`tests/closure_cells.py` と `tests/prof_closure.py` でこの範囲を検証しました。内側の関数のデコレーター、既定引数、`nonlocal` による代入は未対応です。これらはインタープリターの直接実行を確認するテストで、Python から Mojo への一般的な変換能力は検証していません。
+
+RFastAPI の Rust バインディングでは、前後の Unicode 空白を除去する前に入力バイト数の上限を確認します。Rust テストと CPython との比較はリポジトリ直下で実行します。
+
+```
+cargo test --locked
+cargo build --release --locked
+python -X utf8 tests/run.py target/release/rmojo.exe
+```
+
 [操作説明書・開発編・セキュリティ](https://easy-web.tokyo/pl2pl/docs/RMojo-catalog.html)
 
 
@@ -900,3 +916,7 @@ print(rfastapi.backend())
 バイト単位の処理では、Python は ctypes、公式 Mojo は OwnedDLHandle を使って RMojo-Memory を読み込めます。RMojo は組み込みの rmem を使えます。管理領域が異なる場合はバイト列や値を渡してください。ハンドル番号は発行元の管理領域でのみ有効です。Python での読み込みと、公式 Mojo・RMojo での実行は個別に検証してください。
 
 [python/rfastapi/mojo.py](https://github.com/aon-co-jp/RFastAPI/blob/main/python/rfastapi/mojo.py) · [rust/rfastapi-server/Cargo.toml](https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/Cargo.toml) · [rust/rfastapi-server/src/rmojobridge.rs](https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/src/rmojobridge.rs)
+
+## 描画・互換技術ダイジェスト（2026-12-24）
+
+Hyper + Tokio + WASM を主構成にする場合も、HTML5 / RHTML、CSS3 / RCSS、JavaScript / RJavaScript、TypeScript / RTypeScript、Bootstrap / RBootStrap を用途に応じて併用します。ブラウザーへ配信する形式、変換・ビルド経路、検証済み範囲を区別して記録します。対応を明記する際は実行テストを根拠にし、未検証の技術は目標または未確認と記します。

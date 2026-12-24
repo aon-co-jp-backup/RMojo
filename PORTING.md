@@ -882,3 +882,10 @@ Record the baseline, identical input, observed difference and reversal condition
 2. Add optional fields, aliases or operations first while preserving existing callers.
 3. Run tests and schema compatibility checks, and measure use of deprecated contracts.
 4. Propose removal separately, only after confirming zero usage and a documented migration path.
+
+## 描画互換の記録
+
+Hyper + Tokio + WASM を主構成としても RHTML / HTML5、RCSS / CSS3、RJavaScript / JavaScript、RTypeScript / TypeScript、RBootStrap / Bootstrap を適用できます。対応範囲は実行可能なテストで確認し、未検証のものは未対応または目標として記録します。REST API は追加しません。
+### Rendering compatibility records
+
+Hyper + Tokio + WASM may form the main stack while RHTML / HTML5, RCSS / CSS3, RJavaScript / JavaScript, RTypeScript / TypeScript and RBootStrap / Bootstrap are used as appropriate. Verify support with executable tests. Mark unverified technologies as goals or unverified. Do not add REST APIs.

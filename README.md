@@ -2,6 +2,22 @@
 
 # RMojo
 
+## 2026-12-24 Verification digest
+
+Closures, `nonlocal` updates, and native RFastAPI and RFaRea integration were checked. `cargo test --locked --offline` passed 12 Rust tests and 8 integration tests.
+
+## Windows compatibility check (2026-12-24)
+
+The local 0.4.5 build supports returning a named inner function, calling it through a variable, and reading a captured local after reassignment. Separate calls retain independent state. The tests in `tests/closure_cells.py` and `tests/prof_closure.py` cover this subset. Nested decorators, default arguments and `nonlocal` assignments remain unsupported. These checks exercise the interpreter directly. They do not establish general Python-to-Mojo translation support.
+
+The RFastAPI Rust binding checks the input byte limit before trimming surrounding Unicode whitespace. Run the Rust tests and the CPython comparison from the repository root.
+
+```
+cargo test --locked
+cargo build --release --locked
+python -X utf8 tests/run.py target/release/rmojo.exe
+```
+
 [User guide, development and security](https://easy-web.tokyo/pl2pl/docs/RMojo-catalog.html)
 
 
@@ -902,3 +918,7 @@ print(rfastapi.backend())
 For byte-level work, Python can load RMojo-Memory via ctypes and official Mojo can use OwnedDLHandle. RMojo has its own built-in rmem module. Exchange bytes or values across separate stores. Handle numbers are valid only within the store that allocated them. A successful Python import does not verify either Mojo execution path.
 
 [python/rfastapi/mojo.py](https://github.com/aon-co-jp/RFastAPI/blob/main/python/rfastapi/mojo.py) · [rust/rfastapi-server/Cargo.toml](https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/Cargo.toml) · [rust/rfastapi-server/src/rmojobridge.rs](https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/src/rmojobridge.rs)
+
+## Rendering and compatibility digest (2026-12-24)
+
+Hyper + Tokio + WASM may form the main stack while HTML5 / RHTML, CSS3 / RCSS, JavaScript / RJavaScript, TypeScript / RTypeScript and Bootstrap / RBootStrap are used as appropriate. Record browser-delivered formats, conversion and build paths, and verified scope separately. Claims of support must cite runtime tests. Mark unverified technologies as goals or unverified.
