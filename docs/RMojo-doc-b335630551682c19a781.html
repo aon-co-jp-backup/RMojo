@@ -24,6 +24,15 @@ table{display:block;overflow:auto}td,th{padding:.35em;border:1px solid var(--lin
 main li,article li{margin-block:.45em}main h2,article h2{margin-block:1.65em .55em}th{background:var(--bg)}
 footer,.label{font-size:.9rem;color:var(--muted)}
 table{display:block;overflow:auto}td,th{padding:.4rem;border:1px solid var(--line)}body{overflow-wrap:anywhere}</style><body><nav><a href="RMojo-catalog.html#usage">操作説明書 / User guide</a><a href="https://github.com/aon-co-jp/RMojo/blob/main/README.md">GitHub</a></nav><main dir="auto"><h1>RMojo</h1>
+<h2>2026-12-24 Verification digest</h2>
+<p>Closures, <code>nonlocal</code> updates, and native RFastAPI and RFaRea integration were checked. <code>cargo test --locked --offline</code> passed 12 Rust tests and 8 integration tests.</p>
+<h2>Windows compatibility check (2026-12-24)</h2>
+<p>The local 0.4.5 build supports returning a named inner function, calling it through a variable, and reading a captured local after reassignment. Separate calls retain independent state. The tests in <code>tests/closure_cells.py</code> and <code>tests/prof_closure.py</code> cover this subset. Nested decorators, default arguments and <code>nonlocal</code> assignments remain unsupported. These checks exercise the interpreter directly. They do not establish general Python-to-Mojo translation support.</p>
+<p>The RFastAPI Rust binding checks the input byte limit before trimming surrounding Unicode whitespace. Run the Rust tests and the CPython comparison from the repository root.</p>
+<pre><code>cargo test --locked
+cargo build --release --locked
+python -X utf8 tests/run.py target/release/rmojo.exe
+</code></pre>
 <p><a href="https://easy-web.tokyo/pl2pl/docs/RMojo-catalog.html">User guide, development and security</a></p>
 <p><strong>日本語</strong>: RMojo — Mojoとの互換性を重視した言語。見た目はPython構文、中身はRust(C++なし)。旧 MojoW / MojoL / MojoM / MojoA / Mojoi(旧称 MojoU)を1つに統合したもの。対象: Windows・Linux・UNIX・macOS・TV(アプリのダウンロード機能がある場合)・Android・iPhone・iPad(<strong>目標</strong>。検証済みの範囲は下の表と制限を参照)。
 プラットフォームごとの違いは<strong>インストーラーだけ</strong>(ソースは共通)。</p>
@@ -1060,4 +1069,6 @@ print(rfastapi.backend())
 </code></pre>
 <p>For byte-level work, Python can load RMojo-Memory via ctypes and official Mojo can use OwnedDLHandle. RMojo has its own built-in rmem module. Exchange bytes or values across separate stores. Handle numbers are valid only within the store that allocated them. A successful Python import does not verify either Mojo execution path.</p>
 <p><a href="https://github.com/aon-co-jp/RFastAPI/blob/main/python/rfastapi/mojo.py">python/rfastapi/mojo.py</a> · <a href="https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/Cargo.toml">rust/rfastapi-server/Cargo.toml</a> · <a href="https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/src/rmojobridge.rs">rust/rfastapi-server/src/rmojobridge.rs</a></p>
+<h2>Rendering and compatibility digest (2026-12-24)</h2>
+<p>Hyper + Tokio + WASM may form the main stack while HTML5 / RHTML, CSS3 / RCSS, JavaScript / RJavaScript, TypeScript / RTypeScript and Bootstrap / RBootStrap are used as appropriate. Record browser-delivered formats, conversion and build paths, and verified scope separately. Claims of support must cite runtime tests. Mark unverified technologies as goals or unverified.</p>
 </main></body></html>

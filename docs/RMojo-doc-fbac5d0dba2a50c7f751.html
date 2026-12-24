@@ -24,6 +24,15 @@ table{display:block;overflow:auto}td,th{padding:.35em;border:1px solid var(--lin
 main li,article li{margin-block:.45em}main h2,article h2{margin-block:1.65em .55em}th{background:var(--bg)}
 footer,.label{font-size:.9rem;color:var(--muted)}
 table{display:block;overflow:auto}td,th{padding:.4rem;border:1px solid var(--line)}body{overflow-wrap:anywhere}</style><body><nav><a href="RMojo-catalog.html#usage">操作説明書 / User guide</a><a href="https://github.com/aon-co-jp/RMojo/blob/main/README.japan.md">GitHub</a></nav><main dir="auto"><h1>RMojo</h1>
+<h2>2026-12-24 確認ダイジェスト</h2>
+<p>クロージャー、<code>nonlocal</code> 更新、RFastAPI と RFaRea のネイティブ連携を確認しました。<code>cargo test --locked --offline</code> は Rust 12件と連携8件が合格しました。</p>
+<h2>Windows 互換性確認（2026-12-24）</h2>
+<p>今回の 0.4.5 ローカルビルドでは、名前付きの内側の関数を返し、変数経由で呼び出せます。外側の変数を再代入した後の値を読み取れ、呼び出しごとに独立した状態を保持します。<code>tests/closure_cells.py</code> と <code>tests/prof_closure.py</code> でこの範囲を検証しました。内側の関数のデコレーター、既定引数、<code>nonlocal</code> による代入は未対応です。これらはインタープリターの直接実行を確認するテストで、Python から Mojo への一般的な変換能力は検証していません。</p>
+<p>RFastAPI の Rust バインディングでは、前後の Unicode 空白を除去する前に入力バイト数の上限を確認します。Rust テストと CPython との比較はリポジトリ直下で実行します。</p>
+<pre><code>cargo test --locked
+cargo build --release --locked
+python -X utf8 tests/run.py target/release/rmojo.exe
+</code></pre>
 <p><a href="https://easy-web.tokyo/pl2pl/docs/RMojo-catalog.html">操作説明書・開発編・セキュリティ</a></p>
 <p><strong>日本語</strong>: RMojo — Mojoとの互換性を重視した言語。見た目はPython構文、中身はRust(C++なし)。旧 MojoW / MojoL / MojoM / MojoA / Mojoi(旧称 MojoU)を1つに統合したもの。対象: Windows・Linux・UNIX・macOS・TV(アプリのダウンロード機能がある場合)・Android・iPhone・iPad(<strong>目標</strong>。検証済みの範囲は下の表と制限を参照)。
 プラットフォームごとの違いは<strong>インストーラーだけ</strong>(ソースは共通)。</p>
@@ -1060,4 +1069,6 @@ print(rfastapi.backend())
 </code></pre>
 <p>バイト単位の処理では、Python は ctypes、公式 Mojo は OwnedDLHandle を使って RMojo-Memory を読み込めます。RMojo は組み込みの rmem を使えます。管理領域が異なる場合はバイト列や値を渡してください。ハンドル番号は発行元の管理領域でのみ有効です。Python での読み込みと、公式 Mojo・RMojo での実行は個別に検証してください。</p>
 <p><a href="https://github.com/aon-co-jp/RFastAPI/blob/main/python/rfastapi/mojo.py">python/rfastapi/mojo.py</a> · <a href="https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/Cargo.toml">rust/rfastapi-server/Cargo.toml</a> · <a href="https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/src/rmojobridge.rs">rust/rfastapi-server/src/rmojobridge.rs</a></p>
+<h2>描画・互換技術ダイジェスト（2026-12-24）</h2>
+<p>Hyper + Tokio + WASM を主構成にする場合も、HTML5 / RHTML、CSS3 / RCSS、JavaScript / RJavaScript、TypeScript / RTypeScript、Bootstrap / RBootStrap を用途に応じて併用します。ブラウザーへ配信する形式、変換・ビルド経路、検証済み範囲を区別して記録します。対応を明記する際は実行テストを根拠にし、未検証の技術は目標または未確認と記します。</p>
 </main></body></html>
