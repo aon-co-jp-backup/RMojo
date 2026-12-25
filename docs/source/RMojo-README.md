@@ -28,6 +28,10 @@ python -X utf8 tests/run.py target/release/rmojo.exe
 rmojo run hello.py        rmojo --version
 ```
 
+## CI auto-repair
+
+`.github/workflows/auto-repair.yml` re-runs failed jobs (up to 3 attempts) when GitHub never assigned a runner. Real build or test failures are not retried; an issue is opened instead. No AI or external service is involved.
+
 ## Installers
 | Platform | Installer | Status |
 |---|---|---|

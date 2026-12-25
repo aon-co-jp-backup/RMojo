@@ -39,6 +39,8 @@ python -X utf8 tests/run.py target/release/rmojo.exe
 <p><strong>English</strong>: RMojo - a language that aims for Mojo compatibility: Python syntax on the surface, memory-safe Rust inside (no C++). Successor of MojoW / MojoL / MojoM / MojoA / Mojoi (formerly named MojoU). Targets: Windows, Linux, UNIX, macOS, TV (where apps can be downloaded), Android, iPhone, iPad (goals; see the table and limits for what is verified). Platforms differ only in the installer.</p>
 <pre><code>rmojo run hello.py        rmojo --version
 </code></pre>
+<h2>CI auto-repair</h2>
+<p><code>.github/workflows/auto-repair.yml</code> re-runs failed jobs (up to 3 attempts) when GitHub never assigned a runner. Real build or test failures are not retried; an issue is opened instead. No AI or external service is involved.</p>
 <h2>Installers</h2>
 <table>
 <thead>
