@@ -18,6 +18,10 @@ permissions:
   checks: read
   issues: write
 
+# One repair per target run, so two repairs never re-run the same run.
+concurrency:
+  group: auto-repair-${{ github.event.workflow_run.id || inputs.run_id }}
+
 jobs:
   repair:
     if: >-
@@ -35,7 +39,14 @@ jobs:
           set -euo pipefail
           MAX_ATTEMPTS=3
 
+          run_status() { gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .status; }
+
           while :; do
+            # Never judge or re-run a run that is still in progress
+            # (a manual re-run, or "gh run watch" returning early).
+            until [ "$(run_status)" = completed ]; do
+              sleep 60
+            done
             attempt=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .run_attempt)
             url=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .html_url)
             gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$attempt/jobs" \
@@ -67,7 +78,14 @@ jobs:
 
             echo "Infrastructure failure (attempt $attempt). Re-running failed jobs."
             sleep 300
-            gh run rerun "$RUN_ID" --failed
+            if ! gh run rerun "$RUN_ID" --failed; then
+              # Someone else may have re-run it during the sleep.
+              now=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+              if [ "$now" = "$attempt" ] && [ "$(run_status)" = completed ]; then
+                echo "Re-run request failed."
+                break
+              fi
+            fi
             sleep 30
             # Runs re-run with GITHUB_TOKEN may not fire workflow_run again,
             # so wait here and judge the new attempt ourselves.
