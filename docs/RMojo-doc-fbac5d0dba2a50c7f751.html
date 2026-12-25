@@ -1073,4 +1073,28 @@ print(rfastapi.backend())
 <p><a href="https://github.com/aon-co-jp/RFastAPI/blob/main/python/rfastapi/mojo.py">python/rfastapi/mojo.py</a> · <a href="https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/Cargo.toml">rust/rfastapi-server/Cargo.toml</a> · <a href="https://github.com/aon-co-jp/RFastAPI/blob/main/rust/rfastapi-server/src/rmojobridge.rs">rust/rfastapi-server/src/rmojobridge.rs</a></p>
 <h2>描画・互換技術ダイジェスト（2026-12-24）</h2>
 <p>Hyper + Tokio + WASM を主構成にする場合も、HTML5 / RHTML、CSS3 / RCSS、JavaScript / RJavaScript、TypeScript / RTypeScript、Bootstrap / RBootStrap を用途に応じて併用します。ブラウザーへ配信する形式、変換・ビルド経路、検証済み範囲を区別して記録します。対応を明記する際は実行テストを根拠にし、未検証の技術は目標または未確認と記します。</p>
+<h2>2026-12-21 · Python compatibility for self-ported programs / 自己移植向け Python 互換</h2>
+<p><strong>English.</strong> Added <code>str % args</code> formatting (<code>%d %i %s %r %f %x %X %o %c %%</code>, flags <code>-0+ </code>, width, precision), a <code>__name__</code> that is <code>&quot;__main__&quot;</code>, and no second automatic <code>main()</code> when the program has an <code>if __name__ == &quot;__main__&quot;:</code> guard. Measured: <code>python3 tests/run.py ./target/release/rmojo</code> reports differences=0 including the new <code>tests/t15_format_guard.py</code>; a Rust sample converted by pl2pl <code>rust2py</code> printed the same as rustc under <code>rmojo run</code>. <code>cargo test</code> fails to build the lib tests because <code>open-cpu</code> requires <code>panic=abort</code> (existing, unrelated; not fixed). Still missing for running pl2pl itself: <code>re</code>, <code>json</code>, file, process and import support.</p>
+<p><strong>日本語.</strong> <code>str % args</code> 書式（<code>%d %i %s %r %f %x %X %o %c %%</code>、フラグ <code>-0+ </code>、幅、精度）、<code>&quot;__main__&quot;</code> を返す <code>__name__</code>、<code>if __name__ == &quot;__main__&quot;:</code> ガードがあるときは <code>main()</code> を二重に自動実行しない動作を追加。実測: <code>python3 tests/run.py ./target/release/rmojo</code> は新規 <code>tests/t15_format_guard.py</code> を含めて differences=0。pl2pl の <code>rust2py</code> で変換した Rust 見本は <code>rmojo run</code> で rustc と同じ出力でした。<code>cargo test</code> は <code>open-cpu</code> が <code>panic=abort</code> を要求するためライブラリのテストをビルドできません（既存の問題で今回とは無関係、未修正）。pl2pl 自身の実行に未対応: <code>re</code>・<code>json</code>・ファイル・プロセス・import。</p>
+<p><strong>Resume message / 再開メッセージ (portable / 引っ越し可能)</strong></p>
+<ul>
+<li>EN: Branch <code>rmojo-pycompat</code> of <code>aon-co-jp/rmojo</code>. Build needs a sibling checkout of <code>aon-co-jp/open-cpu</code> at <code>../open-cpu</code>. Verify with <code>python3 tests/run.py ./target/release/rmojo</code>. Next: static native modules <code>re</code>, <code>json</code>, <code>os</code>, <code>subprocess</code> (RFaRea style) so pl2pl can run; fix the <code>panic=abort</code> test build.</li>
+<li>JA: <code>aon-co-jp/rmojo</code> のブランチ <code>rmojo-pycompat</code>。ビルドには <code>../open-cpu</code> に <code>aon-co-jp/open-cpu</code> の隣接チェックアウトが必要。検証は <code>python3 tests/run.py ./target/release/rmojo</code>。次: pl2pl を動かすための静的ネイティブモジュール <code>re</code>・<code>json</code>・<code>os</code>・<code>subprocess</code>（RFaRea 方式）、<code>panic=abort</code> のテストビルドの修正。</li>
+</ul>
+<h2>pl2pl / read_utf8_or_ascii</h2>
+<p>実行前に <code>--read-file PATH</code> で渡したファイルだけを読み込みます。複数指定できます。<code>read_utf8_or_ascii(path)</code> には同じ表記のパスを渡してください。未指定なら <code>PermissionError</code>、指定したファイルを読めなければ空文字列です。UTF-8 が不正な場合はファイル全体で非 ASCII バイトを1つずつ <code>?</code> に置換します。内容は起動時点のものです。全体をメモリに読み込むため、信頼できる小さな通常ファイルを指定してください。</p>
+<pre><code class="language-mojo"># example.mojo
+def main() raises:
+    print(read_utf8_or_ascii(&quot;sample.txt&quot;))
+</code></pre>
+<pre><code class="language-bash">rmojo run --read-file sample.txt example.mojo
+</code></pre>
+<h2>pl2pl / write_text_file</h2>
+<p>実行時に <code>--write-file PATH</code> を出力ファイルごとに指定します。<code>write_text_file(base, rel, text)</code> は結合後のパスと指定が一致するときだけ親フォルダーを作り、UTF-8 で上書きします。信頼できる出力先を選んでください。シンボリックリンクは通常の OS の規則に従います。<code>--read-file</code> は起動時の内容を維持します。</p>
+<pre><code class="language-mojo"># save.mojo
+def main() raises:
+    write_text_file(&quot;out&quot;, &quot;message.txt&quot;, &quot;Hello&quot;)
+</code></pre>
+<pre><code class="language-bash">rmojo run --write-file out/message.txt save.mojo
+</code></pre>
 </main></body></html>

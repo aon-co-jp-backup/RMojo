@@ -908,4 +908,10 @@ English: int fields in fastapi2mojo now follow measured pydantic behavior. (1) S
 <p>Hyper + Tokio + WASM を主構成としても RHTML / HTML5、RCSS / CSS3、RJavaScript / JavaScript、RTypeScript / TypeScript、RBootStrap / Bootstrap を適用できます。対応範囲は実行可能なテストで確認し、未検証のものは未対応または目標として記録します。REST API は追加しません。</p>
 <h3>Rendering compatibility records</h3>
 <p>Hyper + Tokio + WASM may form the main stack while RHTML / HTML5, RCSS / CSS3, RJavaScript / JavaScript, RTypeScript / TypeScript and RBootStrap / Bootstrap are used as appropriate. Verify support with executable tests. Mark unverified technologies as goals or unverified. Do not add REST APIs.</p>
+<h2>pl2pl / read_utf8_or_ascii</h2>
+<p>通常の実行や埋め込みにファイルアクセスを追加しません。ホストが指定した内容だけを渡し、実行間の分離を確認します。</p>
+<p>Keep default execution and embedding free of filesystem access from guest code. Supply only host-selected snapshots and verify isolation between runs.</p>
+<h2>pl2pl / write_text_file</h2>
+<p>埋め込みでは既定で書き込みを拒否します。<code>run_source_with_io</code> の書き込み先はホスト側で検査してください。</p>
+<p>Embedding denies writes by default. Validate destinations in the host callback supplied to <code>run_source_with_io</code>.</p>
 </main></body></html>
