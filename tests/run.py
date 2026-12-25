@@ -11,7 +11,9 @@ files.remove("tests/run.py") if "tests/run.py" in files else None
 for f in files:
     src = open(f, encoding="utf-8").read()
     # CPython has no implicit main(): append a call like Mojo's entry point
-    py = subprocess.run([sys.executable, "-c", src + "\nmain() if 'main' in globals() else None"], capture_output=True, text=True)
+    # ファイルに `if __name__ == "__main__":` があれば、それが main() を呼ぶので足さない(二重実行を避ける)
+    tail = "" if '__name__ == "__main__"' in src else "\nmain() if 'main' in globals() else None"
+    py = subprocess.run([sys.executable, "-c", src + tail], capture_output=True, text=True)
     mj = subprocess.run([exe, "run", f], capture_output=True, text=True)
     ok = py.stdout == mj.stdout and py.returncode == mj.returncode
     print(("OK   " if ok else "DIFF ") + f)

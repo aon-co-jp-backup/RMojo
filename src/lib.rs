@@ -235,6 +235,10 @@ fn cexpr(e: &Expr, sc: &mut Scope) -> R<E> {
             if let Some(&g) = sc.globals.get(id) {
                 return Ok(E::Global(g));
             }
+            if id == "__name__" {
+                // Python compatibility: the program being run is always the main module.
+                return Ok(E::Const(V::S(Rc::new("__main__".to_string()))));
+            }
             return Err(format!("name '{id}' is not defined").into());
         }
         Expr::BinOp(b) => {
@@ -473,6 +477,8 @@ fn cexpr(e: &Expr, sc: &mut Scope) -> R<E> {
                 "str" => "str",
                 "bool" => "bool",
                 "abs" => "abs",
+                "write_text_file" => "write_text_file",
+                "read_utf8_or_ascii" => "read_utf8_or_ascii",
                 "round" => "round",
                 "chr" => "chr",
                 "__ref" => "__ref",
@@ -931,7 +937,12 @@ fn compile(src: &str) -> R<Program> {
     }
     let mut sc = Scope { funcs: &fnames, classes: &cnames, globals: &mut globals, locals: None };
     let main_body = cblock(&owned, &mut sc)?;
-    let entry = fnames.get("main").copied();
+    // A Python-style `if __name__ == "__main__":` guard calls main itself; do not run it a second time.
+    let has_main_guard = src.lines().any(|l| {
+        let t: String = l.split_whitespace().collect();
+        t == "if__name__==\"__main__\":" || t == "if__name__=='__main__':"
+    });
+    let entry = if has_main_guard { None } else { fnames.get("main").copied() };
     // typed int fast path: fixpoint over functions whose signatures are `int -> int` and whose bodies stay inside the int subset
     let mut cand: HashMap<String, usize> = HashMap::new();
     for f in &fdefs {
@@ -1429,7 +1440,11 @@ enum Flow {
     Return(V),
 }
 
+type Writer<'a> = &'a dyn Fn(&str, &str, &str) -> Result<(), String>;
+
 struct Vm<'p> {
+    writer: Option<Writer<'p>>,
+    files: HashMap<String, Rc<String>>,
     p: &'p Program,
     globals: Vec<V>,
     depth: usize,
@@ -1801,7 +1816,120 @@ fn binop(op: Bop, a: V, b: V) -> R<V> {
             Bop::Pow => V::F(x.powf(y)),
         });
     }
+    if let (V::S(f), Bop::Mod) = (&a, op) {
+        let args: Vec<V> = match &b {
+            V::T(t) => t.as_ref().clone(),
+            other => vec![other.clone()],
+        };
+        return Ok(V::S(Rc::new(pyfmt(f, &args)?)));
+    }
     Err("TypeError: unsupported operand types".into())
+}
+
+/// Python `str % args`: flags `-` `0` `+` and space, width, `.precision`, and `d i s r f x X o c %`.
+fn pyfmt(fmt: &str, args: &[V]) -> R<String> {
+    let cs: Vec<char> = fmt.chars().collect();
+    let (mut out, mut i, mut ai) = (String::new(), 0usize, 0usize);
+    while i < cs.len() {
+        if cs[i] != '%' {
+            out.push(cs[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let (mut left, mut zero, mut plus, mut space) = (false, false, false, false);
+        while i < cs.len() && matches!(cs[i], '-' | '0' | '+' | ' ') {
+            match cs[i] {
+                '-' => left = true,
+                '0' => zero = true,
+                '+' => plus = true,
+                _ => space = true,
+            }
+            i += 1;
+        }
+        let mut width = 0usize;
+        while i < cs.len() && cs[i].is_ascii_digit() {
+            width = width * 10 + cs[i].to_digit(10).unwrap() as usize;
+            i += 1;
+        }
+        let mut prec: Option<usize> = None;
+        if i < cs.len() && cs[i] == '.' {
+            i += 1;
+            let mut p = 0usize;
+            while i < cs.len() && cs[i].is_ascii_digit() {
+                p = p * 10 + cs[i].to_digit(10).unwrap() as usize;
+                i += 1;
+            }
+            prec = Some(p);
+        }
+        let conv = *cs.get(i).ok_or_else(|| Er::from("ValueError: incomplete format"))?;
+        i += 1;
+        if conv == '%' {
+            out.push('%');
+            continue;
+        }
+        let v = args.get(ai).ok_or_else(|| Er::from("TypeError: not enough arguments for format string"))?;
+        ai += 1;
+        let sign = |neg: bool| if neg { "-" } else if plus { "+" } else if space { " " } else { "" };
+        let body = match conv {
+            'd' | 'i' | 'x' | 'X' | 'o' | 'c' => {
+                let n = match v {
+                    V::I(n) => *n,
+                    V::B(b) => *b as i64,
+                    V::F(f) => *f as i64,
+                    _ => return Err("TypeError: %d format: a real number is required".into()),
+                };
+                if conv == 'c' {
+                    char::from_u32(n as u32).map(|c| c.to_string()).unwrap_or_default()
+                } else {
+                    let digits = match conv {
+                        'x' => format!("{:x}", n.unsigned_abs()),
+                        'X' => format!("{:X}", n.unsigned_abs()),
+                        'o' => format!("{:o}", n.unsigned_abs()),
+                        _ => n.unsigned_abs().to_string(),
+                    };
+                    format!("{}{}", sign(n < 0), digits)
+                }
+            }
+            'f' | 'F' => {
+                let x = match v {
+                    V::F(f) => *f,
+                    V::I(n) => *n as f64,
+                    V::B(b) => *b as i64 as f64,
+                    _ => return Err("TypeError: must be real number".into()),
+                };
+                format!("{}{:.*}", sign(x.is_sign_negative() && x != 0.0), prec.unwrap_or(6), x.abs())
+            }
+            's' => {
+                let t = show(v);
+                match prec {
+                    Some(p) => t.chars().take(p).collect(),
+                    None => t,
+                }
+            }
+            'r' => repr(v),
+            c => return Err(format!("ValueError: unsupported format character '{c}'").into()),
+        };
+        let len = body.chars().count();
+        if len >= width {
+            out.push_str(&body);
+        } else if left {
+            out.push_str(&body);
+            out.push_str(&" ".repeat(width - len));
+        } else if zero && conv != 's' && conv != 'r' {
+            let (sg, rest) = if body.starts_with(['-', '+', ' ']) { body.split_at(1) } else { ("", body.as_str()) };
+            out.push_str(sg);
+            out.push_str(&"0".repeat(width - len));
+            out.push_str(rest);
+        } else {
+            out.push_str(&" ".repeat(width - len));
+            out.push_str(&body);
+        }
+    }
+    if ai < args.len() {
+        return Err("TypeError: not all arguments converted during string formatting".into());
+    }
+    Ok(out)
 }
 
 fn compare(op: Cop, a: &V, b: &V) -> R<bool> {
@@ -2469,6 +2597,19 @@ impl<'p> Vm<'p> {
             },
             "str" => V::S(Rc::new(self.show_vm(a.first().unwrap_or(&V::N))?)),
             "bool" => V::B(truthy(a.first().unwrap_or(&V::B(false)))),
+            "write_text_file" => match a.as_slice() {
+                [V::S(base), V::S(rel), V::S(text)] => {
+                    let write = self.writer.ok_or("PermissionError: no output writer")?;
+                    write(base, rel, text)?;
+                    V::N
+                }
+                _ => return Err("TypeError: write_text_file expects three strings".into()),
+            },
+            "read_utf8_or_ascii" => match a.as_slice() {
+                [V::S(path)] => V::S(self.files.get(path.as_str()).cloned()
+                    .ok_or("PermissionError: input not supplied through --read-file")?),
+                _ => return Err("TypeError: read_utf8_or_ascii expects one string".into()),
+            },
             "abs" => match a.first() {
                 Some(V::I(i)) => V::I(i.checked_abs().ok_or("OverflowError: integer overflow")?),
                 Some(V::F(f)) => V::F(f.abs()),
@@ -2989,6 +3130,28 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
             _ => return Err(nomethod()),
         }),
         V::S(s) => Ok(match (name, a.as_slice()) {
+            // Mojo 1.3 の `str.format`: `{}` `{N}` `{{` `}}` だけ。`{:.2f}` などは公式 Mojo も通らないので同じく失敗させる(差を隠さない)。
+            ("format", args) => {
+                let cs: Vec<char> = s.chars().collect();
+                let (mut out, mut i, mut auto) = (String::new(), 0usize, 0usize);
+                while i < cs.len() {
+                    match cs[i] {
+                        '{' if cs.get(i + 1) == Some(&'{') => { out.push('{'); i += 2; }
+                        '}' if cs.get(i + 1) == Some(&'}') => { out.push('}'); i += 2; }
+                        '{' => {
+                            let end = cs[i..].iter().position(|c| *c == '}').ok_or("ValueError: unmatched '{' in format string")? + i;
+                            let key: String = cs[i + 1..end].iter().collect();
+                            let idx = if key.is_empty() { auto += 1; auto - 1 } else if let Ok(n) = key.parse::<usize>() { n } else {
+                                return Err(format!("ValueError: format spec '{key}' is not supported by Mojo 1.3 (use a helper)").into());
+                            };
+                            out.push_str(&show(args.get(idx).ok_or("IndexError: format argument out of range")?));
+                            i = end + 1;
+                        }
+                        c => { out.push(c); i += 1; }
+                    }
+                }
+                V::S(Rc::new(out))
+            }
             ("upper", []) => V::S(Rc::new(s.to_uppercase())),
             ("byte_length", []) => V::I(s.len() as i64),
             // Mojo strings are UTF-8 bytes: `as_bytes()`, `s[byte=a:b]` (-> byte_slice) and `s[byte=i]` (-> byte_at)
@@ -3006,6 +3169,8 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
             ("lower", []) => V::S(Rc::new(s.to_lowercase())),
             ("strip", []) => V::S(Rc::new(s.trim().to_string())),
             ("startswith", [V::S(p)]) => V::B(s.starts_with(p.as_str())),
+            ("removesuffix", [V::S(p)]) => V::S(Rc::new(s.strip_suffix(p.as_str()).unwrap_or(s.as_str()).to_string())),
+            ("removeprefix", [V::S(p)]) => V::S(Rc::new(s.strip_prefix(p.as_str()).unwrap_or(s.as_str()).to_string())),
             ("endswith", [V::S(p)]) => V::B(s.ends_with(p.as_str())),
             // 1バイトの検索語は open-cpu の find_byte / count_byte(AVX-512BW > AVX2 > NEON > スカラーを実行時に自動選択)
             ("find", [V::S(p)]) => {
@@ -3038,9 +3203,9 @@ fn builtin_method(o: &V, name: &str, a: Vec<V>) -> R<V> {
     }
 }
 
-fn run_source_inner(src: &str) -> R<()> {
+fn run_source_inner(src: &str, files: HashMap<String, Rc<String>>, writer: Option<Writer<'_>>) -> R<()> {
     let prog = compile(src)?;
-    let mut vm = Vm { p: &prog, globals: vec![V::N; prog.nglobals], depth: 0, stack: Vec::new(), brk: false, cur: String::new(), out: std::io::BufWriter::new(std::io::stdout()), fuel: u64::MAX };
+    let mut vm = Vm { writer, files, p: &prog, globals: vec![V::N; prog.nglobals], depth: 0, stack: Vec::new(), brk: false, cur: String::new(), out: std::io::BufWriter::new(std::io::stdout()), fuel: u64::MAX };
     let r = vm.exec_block(&prog.main_body, 0).map(|_| ());
     let r = r.and_then(|_| match prog.entry {
         Some(fi) => {
@@ -3092,7 +3257,7 @@ impl CompiledProgram {
         DEADLINE.with(|d| d.set(lim.max_ms.map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms))));
         let _reset = DeadlineReset;
         let fi = *p.names.get(name).ok_or_else(|| format!("NameError: no function {name}"))?;
-        let mut vm = Vm { p, globals: vec![V::N; p.nglobals], depth: 0, stack: Vec::new(), brk: false, cur: String::new(), out: std::io::BufWriter::new(std::io::stdout()), fuel: lim.max_steps };
+        let mut vm = Vm { writer: None, files: HashMap::new(), p, globals: vec![V::N; p.nglobals], depth: 0, stack: Vec::new(), brk: false, cur: String::new(), out: std::io::BufWriter::new(std::io::stdout()), fuel: lim.max_steps };
         vm.exec_block(&p.main_body, 0).map_err(|e| e.to_string())?;
         let vals = args
             .iter()
@@ -3119,7 +3284,28 @@ impl CompiledProgram {
 
 /// Run a whole program (used by `rmojo run`).
 pub fn run_source(src: &str) -> Result<(), String> {
-    run_source_inner(src).map_err(|e| e.to_string())
+    run_source_inner(src, HashMap::new(), None).map_err(|e| e.to_string())
+}
+
+/// Run with caller-provided snapshots. The interpreter never opens guest paths.
+/// Invalid UTF-8 triggers the same whole-buffer ASCII fallback as pl2pl util::read.
+pub fn run_source_with_files(src: &str, files: HashMap<String, Vec<u8>>) -> Result<(), String> {
+    run_source_with_io(src, files, None)
+}
+
+/// Host-controlled output. Only the host decides whether and where to write.
+pub fn run_source_with_io(
+    src: &str,
+    files: HashMap<String, Vec<u8>>,
+    writer: Option<&dyn Fn(&str, &str, &str) -> Result<(), String>>,
+) -> Result<(), String> {
+    let files = files.into_iter().map(|(name, bytes)| {
+        let text = String::from_utf8(bytes).unwrap_or_else(|err| {
+            err.into_bytes().into_iter().map(|b| if b.is_ascii() { b as char } else { '?' }).collect()
+        });
+        (name, Rc::new(text))
+    }).collect();
+    run_source_inner(src, files, writer).map_err(|e| e.to_string())
 }
 
 thread_local! {
