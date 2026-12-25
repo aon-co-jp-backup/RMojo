@@ -1103,4 +1103,10 @@ def main() raises:
 <li>修正: 対象ごとの <code>concurrency</code>、完了を待ってから再実行、再実行が拒否されても他で再実行済みなら続行。</li>
 <li>確認: ステップのスクリプトを偽の <code>gh</code> で 3 通り実行して成功。GitHub Actions 上での実走は未確認。</li>
 </ul>
+<h3>2026-12-25 実機確認 (4338569)</h3>
+<ul>
+<li>build (run 51728196462)、FreeBSD (51728725153、テスト24件成功)、updater-e2e (51728728932、0.0.1 → 0.4.4) は成功。</li>
+<li>auto-repair: 成功した実行が対象なら &quot;Nothing to repair.&quot; (51728732586)。進行中の build が対象なら完了まで待ってから同じ結果 (51728840796)。</li>
+<li>未確認: 再実行・issue 作成の分岐は実機では起こせず、偽の <code>gh</code> での確認のみ。</li>
+</ul>
 </main></body></html>
