@@ -924,3 +924,41 @@ print(rfastapi.backend())
 ## 描画・互換技術ダイジェスト（2026-12-24）
 
 Hyper + Tokio + WASM を主構成にする場合も、HTML5 / RHTML、CSS3 / RCSS、JavaScript / RJavaScript、TypeScript / RTypeScript、Bootstrap / RBootStrap を用途に応じて併用します。ブラウザーへ配信する形式、変換・ビルド経路、検証済み範囲を区別して記録します。対応を明記する際は実行テストを根拠にし、未検証の技術は目標または未確認と記します。
+
+## 2026-12-21 · Python compatibility for self-ported programs / 自己移植向け Python 互換
+
+**English.** Added `str % args` formatting (`%d %i %s %r %f %x %X %o %c %%`, flags `-0+ `, width, precision), a `__name__` that is `"__main__"`, and no second automatic `main()` when the program has an `if __name__ == "__main__":` guard. Measured: `python3 tests/run.py ./target/release/rmojo` reports differences=0 including the new `tests/t15_format_guard.py`; a Rust sample converted by pl2pl `rust2py` printed the same as rustc under `rmojo run`. `cargo test` fails to build the lib tests because `open-cpu` requires `panic=abort` (existing, unrelated; not fixed). Still missing for running pl2pl itself: `re`, `json`, file, process and import support.
+
+**日本語.** `str % args` 書式（`%d %i %s %r %f %x %X %o %c %%`、フラグ `-0+ `、幅、精度）、`"__main__"` を返す `__name__`、`if __name__ == "__main__":` ガードがあるときは `main()` を二重に自動実行しない動作を追加。実測: `python3 tests/run.py ./target/release/rmojo` は新規 `tests/t15_format_guard.py` を含めて differences=0。pl2pl の `rust2py` で変換した Rust 見本は `rmojo run` で rustc と同じ出力でした。`cargo test` は `open-cpu` が `panic=abort` を要求するためライブラリのテストをビルドできません（既存の問題で今回とは無関係、未修正）。pl2pl 自身の実行に未対応: `re`・`json`・ファイル・プロセス・import。
+
+**Resume message / 再開メッセージ (portable / 引っ越し可能)**
+- EN: Branch `rmojo-pycompat` of `aon-co-jp/rmojo`. Build needs a sibling checkout of `aon-co-jp/open-cpu` at `../open-cpu`. Verify with `python3 tests/run.py ./target/release/rmojo`. Next: static native modules `re`, `json`, `os`, `subprocess` (RFaRea style) so pl2pl can run; fix the `panic=abort` test build.
+- JA: `aon-co-jp/rmojo` のブランチ `rmojo-pycompat`。ビルドには `../open-cpu` に `aon-co-jp/open-cpu` の隣接チェックアウトが必要。検証は `python3 tests/run.py ./target/release/rmojo`。次: pl2pl を動かすための静的ネイティブモジュール `re`・`json`・`os`・`subprocess`（RFaRea 方式）、`panic=abort` のテストビルドの修正。
+
+## pl2pl / read_utf8_or_ascii
+
+実行前に `--read-file PATH` で渡したファイルだけを読み込みます。複数指定できます。`read_utf8_or_ascii(path)` には同じ表記のパスを渡してください。未指定なら `PermissionError`、指定したファイルを読めなければ空文字列です。UTF-8 が不正な場合はファイル全体で非 ASCII バイトを1つずつ `?` に置換します。内容は起動時点のものです。全体をメモリに読み込むため、信頼できる小さな通常ファイルを指定してください。
+
+```mojo
+# example.mojo
+def main() raises:
+    print(read_utf8_or_ascii("sample.txt"))
+```
+
+```bash
+rmojo run --read-file sample.txt example.mojo
+```
+
+## pl2pl / write_text_file
+
+実行時に `--write-file PATH` を出力ファイルごとに指定します。`write_text_file(base, rel, text)` は結合後のパスと指定が一致するときだけ親フォルダーを作り、UTF-8 で上書きします。信頼できる出力先を選んでください。シンボリックリンクは通常の OS の規則に従います。`--read-file` は起動時の内容を維持します。
+
+```mojo
+# save.mojo
+def main() raises:
+    write_text_file("out", "message.txt", "Hello")
+```
+
+```bash
+rmojo run --write-file out/message.txt save.mojo
+```

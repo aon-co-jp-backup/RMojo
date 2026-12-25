@@ -741,3 +741,15 @@ Hyper + Tokio + WASM を主構成としても RHTML / HTML5、RCSS / CSS3、RJav
 ### Rendering compatibility records
 
 Hyper + Tokio + WASM may form the main stack while RHTML / HTML5, RCSS / CSS3, RJavaScript / JavaScript, RTypeScript / TypeScript and RBootStrap / Bootstrap are used as appropriate. Verify support with executable tests. Mark unverified technologies as goals or unverified. Do not add REST APIs.
+
+## pl2pl / read_utf8_or_ascii
+
+通常の実行や埋め込みにファイルアクセスを追加しません。ホストが指定した内容だけを渡し、実行間の分離を確認します。
+
+Keep default execution and embedding free of filesystem access from guest code. Supply only host-selected snapshots and verify isolation between runs.
+
+## pl2pl / write_text_file
+
+埋め込みでは既定で書き込みを拒否します。`run_source_with_io` の書き込み先はホスト側で検査してください。
+
+Embedding denies writes by default. Validate destinations in the host callback supplied to `run_source_with_io`.
