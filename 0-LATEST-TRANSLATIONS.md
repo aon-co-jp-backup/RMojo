@@ -20,8 +20,8 @@ Japanese and English are always the newest. Other languages are not translated e
 
 ## CLAUDE.md
 
-- 日本語 / ja: 2026-12-16 (latest)
-- English / en: 2026-11-25 (older than 2026-12-16)
+- 日本語 / ja: 2026-12-25 (latest)
+- English / en: 2026-11-25 (older than 2026-12-25)
 - 简体中文 / zh-Hans: not yet / まだ
 - 繁體中文 / zh-Hant: not yet / まだ
 - 한국어 / ko: not yet / まだ
@@ -35,8 +35,8 @@ Japanese and English are always the newest. Other languages are not translated e
 
 ## POLICY.md
 
-- 日本語 / ja: 2026-12-21 (latest)
-- English / en: 2026-12-17 (older than 2026-12-21)
+- 日本語 / ja: 2026-12-25 (latest)
+- English / en: 2026-12-17 (older than 2026-12-25)
 - 简体中文 / zh-Hans: not yet / まだ
 - 繁體中文 / zh-Hant: not yet / まだ
 - 한국어 / ko: not yet / まだ
@@ -50,8 +50,8 @@ Japanese and English are always the newest. Other languages are not translated e
 
 ## PORTING.md
 
-- 日本語 / ja: 2026-12-21 (latest)
-- English / en: 2026-12-17 (older than 2026-12-21)
+- 日本語 / ja: 2026-12-25 (latest)
+- English / en: 2026-12-17 (older than 2026-12-25)
 - 简体中文 / zh-Hans: not yet / まだ
 - 繁體中文 / zh-Hant: not yet / まだ
 - 한국어 / ko: not yet / まだ
@@ -65,30 +65,30 @@ Japanese and English are always the newest. Other languages are not translated e
 
 ## README.japan.md
 
-- 日本語 / ja: 2026-12-24 (latest)
-- English / en: 2026-12-24
-- 简体中文 / zh-Hans: 2026-11-25 (older than 2026-12-24)
-- 繁體中文 / zh-Hant: 2026-11-25 (older than 2026-12-24)
-- 한국어 / ko: 2026-11-25 (older than 2026-12-24)
-- Deutsch / de: 2026-12-24
-- Français / fr: 2026-11-25 (older than 2026-12-24)
-- Español / es: 2026-11-25 (older than 2026-12-24)
-- Português / pt: 2026-11-25 (older than 2026-12-24)
-- Русский / ru: 2026-12-24
-- العربية / ar: 2026-11-25 (older than 2026-12-24)
-- فارسی / fa: 2026-11-25 (older than 2026-12-24)
+- 日本語 / ja: 2026-12-25 (latest)
+- English / en: 2026-12-24 (older than 2026-12-25)
+- 简体中文 / zh-Hans: 2026-11-25 (older than 2026-12-25)
+- 繁體中文 / zh-Hant: 2026-11-25 (older than 2026-12-25)
+- 한국어 / ko: 2026-11-25 (older than 2026-12-25)
+- Deutsch / de: 2026-12-24 (older than 2026-12-25)
+- Français / fr: 2026-11-25 (older than 2026-12-25)
+- Español / es: 2026-11-25 (older than 2026-12-25)
+- Português / pt: 2026-11-25 (older than 2026-12-25)
+- Русский / ru: 2026-12-24 (older than 2026-12-25)
+- العربية / ar: 2026-11-25 (older than 2026-12-25)
+- فارسی / fa: 2026-11-25 (older than 2026-12-25)
 
 ## README.md
 
-- 日本語 / ja: 2026-12-24 (latest)
-- English / en: 2026-12-24
-- 简体中文 / zh-Hans: 2026-11-25 (older than 2026-12-24)
-- 繁體中文 / zh-Hant: 2026-11-25 (older than 2026-12-24)
-- 한국어 / ko: 2026-11-25 (older than 2026-12-24)
-- Deutsch / de: 2026-12-24
-- Français / fr: 2026-11-25 (older than 2026-12-24)
-- Español / es: 2026-11-25 (older than 2026-12-24)
-- Português / pt: 2026-11-25 (older than 2026-12-24)
-- Русский / ru: 2026-12-24
-- العربية / ar: 2026-11-25 (older than 2026-12-24)
-- فارسی / fa: 2026-11-25 (older than 2026-12-24)
+- 日本語 / ja: 2026-12-25 (latest)
+- English / en: 2026-12-24 (older than 2026-12-25)
+- 简体中文 / zh-Hans: 2026-11-25 (older than 2026-12-25)
+- 繁體中文 / zh-Hant: 2026-11-25 (older than 2026-12-25)
+- 한국어 / ko: 2026-11-25 (older than 2026-12-25)
+- Deutsch / de: 2026-12-24 (older than 2026-12-25)
+- Français / fr: 2026-11-25 (older than 2026-12-25)
+- Español / es: 2026-11-25 (older than 2026-12-25)
+- Português / pt: 2026-11-25 (older than 2026-12-25)
+- Русский / ru: 2026-12-24 (older than 2026-12-25)
+- العربية / ar: 2026-11-25 (older than 2026-12-25)
+- فارسی / fa: 2026-11-25 (older than 2026-12-25)
