@@ -28,6 +28,10 @@ python -X utf8 tests/run.py target/release/rmojo.exe
 rmojo run hello.py        rmojo --version
 ```
 
+## CI の自動修復
+
+`.github/workflows/auto-repair.yml` は、GitHub がランナーを割り当てられなかった場合に失敗ジョブを再実行します(最大3回)。ビルドやテストの本当の失敗は再実行せず、Issue を起票します。AI や外部サービスは使いません。
+
 ## Installers
 | Platform | Installer | Status |
 |---|---|---|

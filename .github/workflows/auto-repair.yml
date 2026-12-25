@@ -1,0 +1,88 @@
+name: auto-repair
+
+# Runs after the listed workflows finish badly.
+# - Infrastructure failure (a job never got a runner): re-run the failed jobs.
+# - Anything else (real build/test failure): open or update an issue; no blind retry.
+on:
+  workflow_run:
+    workflows: [build, freebsd, updater-e2e]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run ID to diagnose"
+        required: true
+
+permissions:
+  actions: write
+  checks: read
+  issues: write
+
+jobs:
+  repair:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(fromJSON('["failure","cancelled","startup_failure","timed_out"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+    steps:
+      - name: Diagnose and repair
+        run: |
+          set -euo pipefail
+          MAX_ATTEMPTS=3
+
+          while :; do
+            attempt=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+            url=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .html_url)
+            gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$attempt/jobs" \
+              --jq '.jobs[] | select(.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="timed_out" or .conclusion=="startup_failure")' > bad.jsonl
+
+            if [ ! -s bad.jsonl ]; then
+              echo "Nothing to repair."
+              exit 0
+            fi
+
+            # A job that never ran has no steps. A job cancelled by a person
+            # after it started has steps, so it is not re-run.
+            code_failures=$(jq -rs '[.[] | select((.steps // []) | length > 0)] | length' bad.jsonl)
+            never_ran=$(jq -rs '[.[] | select((.steps // []) | length == 0)] | length' bad.jsonl)
+            lost=0
+            for id in $(jq -r 'select((.steps // []) | length == 0) | .id' bad.jsonl); do
+              if gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message' \
+                  | grep -qiE 'not acquired by Runner|lost communication|runner has received a shutdown signal'; then
+                lost=$((lost + 1))
+              fi
+            done
+
+            if [ "$code_failures" -ne 0 ] || [ "$lost" -ne "$never_ran" ]; then
+              break
+            fi
+            if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+              break
+            fi
+
+            echo "Infrastructure failure (attempt $attempt). Re-running failed jobs."
+            sleep 300
+            gh run rerun "$RUN_ID" --failed
+            sleep 30
+            # Runs re-run with GITHUB_TOKEN may not fire workflow_run again,
+            # so wait here and judge the new attempt ourselves.
+            gh run watch "$RUN_ID" --interval 60 > /dev/null || true
+          done
+
+          title="auto-repair: a workflow needs attention"
+          {
+            echo "Run: $url (attempt $attempt)"
+            echo
+            jq -r '"- \(.name): \(.conclusion); failed step: \([.steps[]? | select(.conclusion=="failure") | .name] | join(", "))"' bad.jsonl
+          } > body.md
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            gh issue create --title "$title" --body-file body.md
+          fi
