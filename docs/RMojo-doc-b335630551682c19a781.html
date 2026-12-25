@@ -1112,4 +1112,10 @@ def main() raises:
 </code></pre>
 <pre><code class="language-bash">rmojo run --write-file out/message.txt save.mojo
 </code></pre>
+<h2>2026-12-25 auto-repair fix</h2>
+<ul>
+<li>Cause: <code>gh run rerun --failed</code> was called while the target run was still in progress and failed with &quot;already running&quot; (run 51704134463).</li>
+<li>Fix: per-target <code>concurrency</code>, wait for completion before re-running, and carry on if a refused re-run was already started elsewhere.</li>
+<li>Checked: the step script passed 3 scenarios against a fake <code>gh</code>. Not yet exercised on GitHub Actions.</li>
+</ul>
 </main></body></html>

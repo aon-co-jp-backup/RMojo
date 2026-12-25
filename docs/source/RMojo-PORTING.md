@@ -947,3 +947,15 @@ def main() raises:
 ```bash
 rmojo run --write-file out/message.txt save.mojo
 ```
+
+## 2026-12-25 auto-repair の修正
+
+- 原因: 対象の実行がまだ進行中のまま `gh run rerun --failed` を呼び、"already running" で失敗 (run 51704134463)。
+- 修正: 対象ごとの `concurrency`、完了を待ってから再実行、再実行が拒否されても他で再実行済みなら続行。
+- 確認: ステップのスクリプトを偽の `gh` で 3 通り実行して成功。GitHub Actions 上での実走は未確認。
+
+## 2026-12-25 auto-repair fix
+
+- Cause: `gh run rerun --failed` was called while the target run was still in progress and failed with "already running" (run 51704134463).
+- Fix: per-target `concurrency`, wait for completion before re-running, and carry on if a refused re-run was already started elsewhere.
+- Checked: the step script passed 3 scenarios against a fake `gh`. Not yet exercised on GitHub Actions.

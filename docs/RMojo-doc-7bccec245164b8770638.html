@@ -693,4 +693,16 @@ English: int fields in fastapi2mojo now follow measured pydantic behavior. (1) S
 <h2>pl2pl / write_text_file</h2>
 <p>埋め込みでは既定で書き込みを拒否します。<code>run_source_with_io</code> の書き込み先はホスト側で検査してください。</p>
 <p>Embedding denies writes by default. Validate destinations in the host callback supplied to <code>run_source_with_io</code>.</p>
+<h2>2026-12-25 auto-repair の修正</h2>
+<ul>
+<li>原因: 対象の実行がまだ進行中のまま <code>gh run rerun --failed</code> を呼び、&quot;already running&quot; で失敗 (run 51704134463)。</li>
+<li>修正: 対象ごとの <code>concurrency</code>、完了を待ってから再実行、再実行が拒否されても他で再実行済みなら続行。</li>
+<li>確認: ステップのスクリプトを偽の <code>gh</code> で 3 通り実行して成功。GitHub Actions 上での実走は未確認。</li>
+</ul>
+<h2>2026-12-25 auto-repair fix</h2>
+<ul>
+<li>Cause: <code>gh run rerun --failed</code> was called while the target run was still in progress and failed with &quot;already running&quot; (run 51704134463).</li>
+<li>Fix: per-target <code>concurrency</code>, wait for completion before re-running, and carry on if a refused re-run was already started elsewhere.</li>
+<li>Checked: the step script passed 3 scenarios against a fake <code>gh</code>. Not yet exercised on GitHub Actions.</li>
+</ul>
 </main></body></html>
