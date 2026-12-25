@@ -959,3 +959,15 @@ rmojo run --write-file out/message.txt save.mojo
 - Cause: `gh run rerun --failed` was called while the target run was still in progress and failed with "already running" (run 51704134463).
 - Fix: per-target `concurrency`, wait for completion before re-running, and carry on if a refused re-run was already started elsewhere.
 - Checked: the step script passed 3 scenarios against a fake `gh`. Not yet exercised on GitHub Actions.
+
+### 2026-12-25 実機確認 (4338569)
+
+- build (run 51728196462)、FreeBSD (51728725153、テスト24件成功)、updater-e2e (51728728932、0.0.1 → 0.4.4) は成功。
+- auto-repair: 成功した実行が対象なら "Nothing to repair." (51728732586)。進行中の build が対象なら完了まで待ってから同じ結果 (51728840796)。
+- 未確認: 再実行・issue 作成の分岐は実機では起こせず、偽の `gh` での確認のみ。
+
+### 2026-12-25 verification on GitHub Actions (4338569)
+
+- build (run 51728196462), FreeBSD (51728725153, 24 tests passed) and updater-e2e (51728728932, 0.0.1 → 0.4.4) succeeded.
+- auto-repair: reports "Nothing to repair." for a successful run (51728732586). For a build still in progress it waited for completion and reported the same (51728840796).
+- Not verified: the re-run and issue-creation branches cannot be forced on real Actions; they are covered only by the fake-`gh` tests.
